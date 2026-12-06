@@ -1,147 +1,146 @@
-# Plano de trabalho — v0.3
+# Work plan — v0.3
 
-Data original: 03/12/2026; prioridade atualizada em 04/12/2026.
-Base: documento do usuário em Downloads, versão 0.1.
+Original date: 2026-12-03; priority updated on 2026-12-04.
+Basis: the owner's planning document, version 0.1.
 
-## Objetivo
+## Goal
 
-Demonstrar se IQ2/IQ3 preservados em memória comprimida permitem executar
-modelos úteis para coding no Ryzen AI 5 330 com 16 GiB de RAM. Reutilizar
-FastFlowLM e preservar Q4NX, attention, KV cache e API.
+Show whether IQ2/IQ3 kept compressed in memory make it possible to run useful
+coding models on the Ryzen AI 5 330 with 16 GiB of RAM. Reuse FastFlowLM and
+preserve Q4NX, attention, KV cache and the API.
 
-Prioridade reafirmada pelo usuário em 04/12: primeiro executar os modelos
-quantizados dentro do FastFlowLM aproveitando a NPU e demonstrar economia
-de RAM durante a inferência. Desempenho vem depois. Os 20 tokens/s são uma
-meta futura de otimização, não um gate para integrar o loader/modelo.
-IRON é uma ferramenta de implementação, não o objetivo da frente.
+Priority reaffirmed on 2026-12-04: first run the quantized models inside
+FastFlowLM using the NPU and demonstrate RAM savings during inference.
+Performance comes later. 20 tokens/s is a future optimization goal, not a gate
+for integrating the loader/model. IRON is an implementation tool, not the goal
+of this effort.
 
-A próxima entrega é o loader compacto: inventário completo de tensores
-GGUF, mapeamento dos pesos sem expansão integral, manifesto para o runtime
-C++ e substituição das alocações Q4NX persistentes. Só preparar um arquivo
-compacto, mapear pesos ou executar uma projeção não aprova modelo completo
-nem economia de RAM na inferência.
+The next deliverable is the compact loader: a full inventory of GGUF tensors,
+mapping the weights without full expansion, a manifest for the C++ runtime and
+replacement of the persistent Q4NX allocations. Merely preparing a compact
+file, mapping weights or running a projection does not approve a whole model
+nor RAM savings during inference.
 
-Entrega ativa em 05/12: [modelo de texto GGUF inteiro](P4-full.md) no motor,
-com todas as projeções e head. A extensão passou no teste nativo em
-`bash scripts/start-p4-full.sh`: oito tokens, onze testes de matriz e oito
-travessias das 35 camadas. O PSS foi 1,48 GiB, sem swap. A primeira
-rota usa buffers temporários limitados por matriz, descompactação/GEMM na
-NPU e o prefill existente para o decode. Esse aceite funcional não aprova
-qualidade ou uso prático: o decode reportado foi 0,10 tok/s. O próximo
-trabalho é GEMV para um token e validar resposta curta completa; a medição
-comparativa do GGUF inteiro fica depois; etapas em [PROXIMOS-PASSOS.md](PROXIMOS-PASSOS.md). A prova anterior de embeddings permanece
-registrada separadamente.
+Active deliverable on 2026-12-05: the [whole GGUF text model](P4-full.md) in the
+engine, with all projections and head. The extension passed the native test in
+`bash scripts/start-p4-full.sh`: eight tokens, eleven matrix tests and eight
+traversals of the 35 layers. PSS was 1.48 GiB, with no swap. The first route uses
+temporary buffers bounded per matrix, unpacking/GEMM on the NPU and the existing
+prefill for decode. This functional acceptance does not approve quality or
+practical use: reported decode was 0.10 tok/s. The next work is a single-token
+GEMV and validating a complete short answer; the comparative measurement of the
+whole GGUF comes later; steps in [NEXT-STEPS.md](NEXT-STEPS.md). The earlier
+embeddings proof stays recorded separately.
 
-## Primeiro ciclo: P0 e P1
+## First cycle: P0 and P1
 
-| Item | Trabalho | Aceitação | Situação |
+| Item | Work | Acceptance | Status |
 | --- | --- | --- | --- |
-| P0.1 | Inventariar hardware, memória, driver, firmware e runtime | Evidências locais e limitações de visibilidade registradas | Concluído; coleta no host em 03/12 |
-| P0.2 | Fixar uma pilha SDK coerente e isolada | SDK instalado, dependências registradas e self-test aprovado no Krackan | Concluído; doctor e self-test HRX pass |
-| P0.3 | Medir baseline Q4NX pequeno | Modelo/backend fixos, contexto 2k, prompt/seed fixos, warmup, 10+ repetições, TTFT/prefill/decode e memória | Concluído: Qwen3 0.6B, dez medições, 100,47 tok/s de decode, TTFT 410 ms, PSS amostrado 1,84 GiB, sem swap ativo |
-| P0.4 | Reproduzir override oficial | Compilação e execução confirmadas na NPU, logs e saída conferidos | Concluído: dez pares Gemma E2B, saídas/logprobs iguais, hooks NPU concluídos |
-| P0.5 | Mapear interfaces e memória | Loader, buffers, compile/dispatch, layout e caminhos separados de prefill/decode | Concluído com lacunas registradas em P0-results.md: converter binário e decode fundido |
-| P1.1 | Fixar referência GGML e fixtures IQ2_XXS | Codebooks, sinais, escalas, limites e blocos reais conferidos | Concluído; amostra real de Qwen3 0.6B adquirida com hash e procedência |
-| P1.2 | Referência host e repacker reversível | Comparação com GGML e recuperação exata dos blocos originais | Concluído; 20.709.376 pesos sintéticos + 1.024 reais, comparação bit a bit e round-trip |
-| P1.3 | Operador isolado IQ2_XXS na NPU | Shape única, memória limitada, saída contra referência no dtype alvo e execução comprovada | Concluído; 12 casos passaram via HRX nos dois layouts, buffers locais fixos por tile |
-| P1.4 | Parecer de viabilidade | Correção, custos, lacunas e recomendação GO/condicional/NO-GO apoiadas em evidências | GO condicional para P2; correção aprovada, throughput escalar ~9,88 Mpesos/s exige otimização; ver P1-results.md |
+| P0.1 | Inventory hardware, memory, driver, firmware and runtime | Local evidence and visibility limitations recorded | Done; collected on the host on 2026-12-03 |
+| P0.2 | Pin a coherent, isolated SDK stack | SDK installed, dependencies recorded and self-test passing on Krackan | Done; doctor and HRX self-test pass |
+| P0.3 | Measure a small Q4NX baseline | Fixed model/backend, 2k context, fixed prompt/seed, warmup, 10+ repetitions, TTFT/prefill/decode and memory | Done: Qwen3 0.6B, ten measurements, 100.47 tok/s decode, TTFT 410 ms, sampled PSS 1.84 GiB, no active swap |
+| P0.4 | Reproduce the official override | Compilation and execution confirmed on the NPU, logs and output checked | Done: ten Gemma E2B pairs, equal outputs/logprobs, NPU hooks completed |
+| P0.5 | Map interfaces and memory | Loader, buffers, compile/dispatch, layout and separate prefill/decode paths | Done, with gaps recorded in P0-results.md: binary converter and fused decode |
+| P1.1 | Pin the GGML reference and IQ2_XXS fixtures | Codebooks, signs, scales, limits and real blocks checked | Done; real Qwen3 0.6B sample acquired with hash and provenance |
+| P1.2 | Host reference and reversible repacker | Comparison with GGML and exact recovery of the original blocks | Done; 20,709,376 synthetic + 1,024 real weights, bit-for-bit comparison and round trip |
+| P1.3 | Isolated IQ2_XXS operator on the NPU | Single shape, bounded memory, output against the reference in the target dtype and proven execution | Done; 12 cases passed through HRX in both layouts, fixed local buffers per tile |
+| P1.4 | Feasibility assessment | Correctness, costs, gaps and a GO/conditional/NO-GO recommendation backed by evidence | Conditional GO for P2; correctness approved, scalar throughput ~9.88 Mweights/s needs optimization; see P1-results.md |
 
-Gate P0: não iniciar kernel antes de provar uma pilha funcional e reproduzir
-o override. Compilação sem hardware não satisfaz esse gate. Gate aprovado
-para a PoC isolada: a comparação completa Gemma passou no host.
+P0 gate: do not start a kernel before proving a working stack and reproducing
+the override. Compilation without hardware does not satisfy this gate. Gate
+approved for the isolated PoC: the full Gemma comparison passed on the host.
 
-Gate P1: não declarar suporte de modelo completo ou economia na inferência
-apenas porque o desquantizador isolado está correto.
-Gate de correção isolada aprovado. O P2 também passou na NPU: decoder
-vetorial correto, benchmark isolado e consumo local com buffers fixos.
-A próxima entrega é uma [projeção no P3](P3.md), conforme o parecer
-em [P2-results.md](P2-results.md).
+P1 gate: do not claim whole-model support or savings during inference just
+because the isolated dequantizer is correct. Isolated correctness gate
+approved. P2 also passed on the NPU: correct vector decoder, isolated benchmark
+and local consumption with fixed buffers. The next deliverable is a
+[projection in P3](P3.md), following the assessment in
+[P2-results.md](P2-results.md).
 
-## Decisões de implementação
+## Implementation decisions
 
-- SDK 0.1.0 e seus pins são a referência inicial. Usar wheels em `.venv`;
-  compilar toda a toolchain a partir de fontes somente se necessário.
-- Distinguir FastFlowLM instalado (1.0.13) do incluído no SDK escolhido
-  (1.0.14). Novos baselines devem registrar essa diferença.
-- Usar HRX do SDK para o experimento. O erro ABI do XRT global é real,
-  mas repará-lo não é pré-condição automaticamente para HRX.
-- Começar por IQ2_XXS. Tratar BF16 e BFP16 como contratos diferentes.
-- Reproduzir o override de Gemma 4 E2B, mas escolher separadamente o
-  modelo mínimo do baseline e o modelo de integração IQ2.
-- O override auditado cobre o prefill. Identificar o caminho GEMV/decode
-  e seus hooks antes de prometer suporte a M=1.
-- Uma saída expandida para buffer externo pode servir como prova de
-  correção isolada. Medir esse custo e demonstrar consumo local dos tiles
-  antes de reivindicar o objetivo de memória/desempenho.
+- SDK 0.1.0 and its pins are the initial reference. Use wheels in `.venv`;
+  build the whole toolchain from source only if needed.
+- Distinguish the installed FastFlowLM (1.0.13) from the one included in the
+  chosen SDK (1.0.14). New baselines must record this difference.
+- Use the SDK's HRX for the experiment. The global XRT's ABI error is real, but
+  fixing it is not automatically a precondition for HRX.
+- Start with IQ2_XXS. Treat BF16 and BFP16 as different contracts.
+- Reproduce the Gemma 4 E2B override, but choose the minimal baseline model
+  and the IQ2 integration model separately.
+- The audited override covers prefill. Identify the GEMV/decode path and its
+  hooks before promising M=1 support.
+- Expanded output to an external buffer can serve as an isolated correctness
+  proof. Measure that cost and demonstrate local tile consumption before
+  claiming the memory/performance goal.
 
-## Ciclos seguintes
+## Following cycles
 
-| Fase | Trabalho | Condição de entrada |
+| Phase | Work | Entry condition |
 | --- | --- | --- |
-| P2 | Comparar layout GGUF/SoA, vetorização, lookup, DMA e buffers | Concluído para decoder/consumidor isolados: 42 casos de correção, 16 configurações de benchmark e dez casos de streaming passaram; GO para projeção, ver P2-results.md |
-| P3 | Integrar uma projeção de prefill e uma de decode | Projeções e camada IQ2 isolada passaram na NPU; correção RMS validada. A última captura coincide com CPU; original dentro do limite oficial. Comparação estrita de probabilidades do motor segue reprovada e preservada como diagnóstico. Ponte IQ2 de modelo completo pendente. |
-| P4 | Loader/manifesto por tensor e um modelo pequeno completo | Smoke test do modelo de texto GGUF inteiro aprovado na NPU: oito tokens, onze testes de matriz e oito travessias das 35 camadas. PSS 1,48 GiB, sem swap, decode reportado ~0,10 tok/s. Qualidade de resposta completa, decode GEMV e comparação pareada de RAM pendentes. Ver estado consolidado de 05/12 e [próximos passos](PROXIMOS-PASSOS.md). |
-| P5 | IQ2_XS/S e IQ3_S conforme inventário real; MoE posteriormente | Modelo completo estável e evidência de qualidade útil |
-| P6 | Otimização, CLI, cache e preparação upstream | Depois da integração funcional e prova de memória; metas de70% do decode Q4NX e20 tokens/s são posteriores. |
+| P2 | Compare GGUF/SoA layout, vectorization, lookup, DMA and buffers | Done for the isolated decoder/consumer: 42 correctness cases, 16 benchmark configurations and ten streaming cases passed; GO for a projection, see P2-results.md |
+| P3 | Integrate one prefill and one decode projection | Projections and the isolated IQ2 layer passed on the NPU; RMS correctness validated. The last capture matches the CPU; the original is within the official limit. The engine's strict probability comparison stays failed and preserved as a diagnosis. Whole-model IQ2 bridge pending. |
+| P4 | Per-tensor loader/manifest and a small whole model | Smoke test of the whole GGUF text model approved on the NPU: eight tokens, eleven matrix tests and eight traversals of the 35 layers. PSS 1.48 GiB, no swap, reported decode ~0.10 tok/s. Complete-answer quality, GEMV decode and paired RAM comparison pending. See the consolidated state of 2026-12-05 and [next steps](NEXT-STEPS.md). |
+| P5 | IQ2_XS/S and IQ3_S according to the real inventory; MoE later | Stable whole model and evidence of useful quality |
+| P6 | Optimization, CLI, cache and upstream preparation | After functional integration and memory proof; the goals of 70% of Q4NX decode and 20 tokens/s come later. |
 
-## Métricas e decisão
+## Metrics and decision
 
-Metas do documento, ainda não resultados: redução de pelo menos 35% nos
-bytes dos tensores elegíveis frente ao Q4NX real. As metas de pelo menos
-70% do decode Q4NX e 20 tokens/s ficam para a otimização posterior, sem
-bloquear a primeira integração funcional. Reportar prefill separadamente. Medir padding,
-buffers externos, pico de load, RSS/PSS, device/DMA e atividade de swap.
+Goals from the planning document, not yet results: a reduction of at least 35%
+in the bytes of eligible tensors compared with the real Q4NX. The goals of at
+least 70% of Q4NX decode and 20 tokens/s are left for later optimization,
+without blocking the first functional integration. Report prefill separately.
+Measure padding, external buffers, load peak, RSS/PSS, device/DMA and swap
+activity.
 
-Separar erro da quantização IQ2, erro da conversão BF16/BFP16 e erro da
-projeção. Usar referência arredondada ao dtype alvo e tolerâncias calibradas.
+Separate IQ2 quantization error, BF16/BFP16 conversion error and projection
+error. Use a reference rounded to the target dtype and calibrated tolerances.
 
-Em uma frente independente, avaliar inicialmente cinco tarefas reais de
-coding nos candidatos que caibam na RAM. Expandir para vinte tarefas
-fixas antes de integrar ao Herdr Board ou decidir sobre compra de RAM.
+In an independent track, initially evaluate five real coding tasks on the
+candidates that fit in RAM. Expand to twenty fixed tasks before integrating
+into downstream tooling or deciding on a RAM purchase.
 
-GO exige execução comprovada na NPU, correção e um caminho mensurável de
-economia de memória. GO condicional exige gargalo localizado e hipótese
-testável. Falha de acesso do sandbox não é NO-GO do hardware.
+GO requires proven NPU execution, correctness and a measurable path to memory
+savings. Conditional GO requires a located bottleneck and a testable
+hypothesis. A sandbox access failure is not a hardware NO-GO.
 
-## P4 em execução: armazenamento compacto antes da otimização
+## P4 in progress: compact storage before optimization
 
-`compact_gguf.py` indexa o arquivo inteiro sem desquantizar tensores.
-`MappedGGUF` expõe views somente de leitura; `p4_compact_weights.hpp`
-consome o mesmo manifesto e mantém o mapeamento vivo enquanto houver
-uma view C++ de tensor. Bounds, alinhamento, tamanhos IQ2 e impressão
-do diretório são conferidos. Formatos desconhecidos permanecem opacos;
-estar indexado não significa ter um decoder NPU implementado.
+`compact_gguf.py` indexes the whole file without dequantizing tensors.
+`MappedGGUF` exposes read-only views; `p4_compact_weights.hpp` consumes the same
+manifest and keeps the mapping alive while any C++ tensor view exists. Bounds,
+alignment, IQ2 sizes and the directory fingerprint are checked. Unknown formats
+stay opaque; being indexed does not mean having an NPU decoder implemented.
 
-`scripts/p4_index_model.py` inventariou os 601 tensores do Gemma E2B IQ2
-fixado: 241 IQ2_XXS, 39 Q2_K, 35 Q4_K, dois Q5_K, um BF16 e 283 F32.
-O hash dessa inspeção cobre metadados e diretório, não todos os pesos.
-O arquivo comprimido tem 2.430.176.480 bytes. As tabelas de embeddings
-Q5_K somam 1.891.631.104 bytes; precisam de consumidores que evitem
-expansão integral. O nome IQ2 do arquivo não implica formato único.
+`scripts/p4_index_model.py` inventoried the 601 tensors of the pinned Gemma E2B
+IQ2: 241 IQ2_XXS, 39 Q2_K, 35 Q4_K, two Q5_K, one BF16 and 283 F32. The hash of
+that inspection covers metadata and the directory, not all the weights. The
+compressed file has 2,430,176,480 bytes. The Q5_K embedding tables add up to
+1,891,631,104 bytes; they need consumers that avoid full expansion. The file's
+IQ2 name does not imply a single format.
 
-`bash scripts/start-p4-model.sh` prepara o arquivo completo, com retomada
-de download e SHA256 conferido contra o ponteiro LFS do commit publicado.
-O teste C++ mapeia os pesos e acessa linhas comprimidas dos embeddings.
-O arquivo completo e o teste C++ passaram. O hash publicado foi verificado.
-Uma extensão separada substitui agora as duas tabelas Q8 residentes por
-views Q5_K do GGUF, com descompactação das linhas na CPU. As projeções
-continuam Q4NX na NPU. `bash scripts/start-p4-embeddings.sh` executa a
-comparação no motor e mede RAM. Depois da correção dos marcadores,
-as dez gerações do candidato passaram, com quatro capturas exatas contra
-GGML. O pico de PSS amostrado caiu de 6,21 para 3,27 GiB, sem swap nos
-processos. O decode mediano foi 28,81 tok/s. Esse resultado aprova apenas
-a integração dos embeddings, preservando as projeções/head Q4NX na NPU.
+`bash scripts/start-p4-model.sh` prepares the full file, with download resume
+and SHA256 checked against the LFS pointer of the published commit. The C++ test
+maps the weights and accesses compressed embedding rows. The full file and the
+C++ test passed. The published hash was verified. A separate extension now
+replaces the two resident Q8 tables with Q5_K views of the GGUF, unpacking the
+rows on the CPU. The projections stay Q4NX on the NPU.
+`bash scripts/start-p4-embeddings.sh` runs the comparison in the engine and
+measures RAM. After the marker fix, the candidate's ten generations passed, with
+four exact captures against GGML. Sampled peak PSS dropped from 6.21 to
+3.27 GiB, with no swap in the processes. Median decode was 28.81 tok/s. This
+result approves only the embeddings integration, keeping the Q4NX
+projections/head on the NPU.
 
-A auditoria `artifacts/p4/allocation-audit.json` encontra 1.229.783.040
-bytes nos BOs de projeção atuais. O construtor os aloca e zera antes do
-carregamento. Para economizar RAM, a integração deve substituir esse
-caminho e o load correspondente, e garantir que prefill/decode consumam
-os pesos compactos sem conservar uma cópia Q4NX completa. Atenção/KV,
-embedding, head, scratch e pico de load entram na medição final.
+The audit `artifacts/p4/allocation-audit.json` finds 1,229,783,040 bytes in the
+current projection BOs. The constructor allocates and zeroes them before
+loading. To save RAM, the integration must replace that path and the matching
+load, and ensure prefill/decode consume the compact weights without keeping a
+full Q4NX copy. Attention/KV, embedding, head, scratch and load peak are part of
+the final measurement.
 
-Próximas entregas: cache/layout comprimido das projeções com temporários
-limitados; integração das alocações/load e
-consumidores NPU para os formatos necessários; execução de um modelo
-pequeno completo; comparação de RAM e qualidade. Contratos em [P4.md](P4.md).
-IQ3 vem depois da primeira execução IQ2 completa. A meta de velocidade
-fica na otimização posterior. O loader básico sozinho não fecha o P4.
+Next deliverables: a compressed cache/layout for the projections with bounded
+temporaries; integration of allocations/load and NPU consumers for the needed
+formats; running a small whole model; RAM and quality comparison. Contracts in
+[P4.md](P4.md). IQ3 comes after the first whole IQ2 run. The speed goal stays in
+later optimization. The basic loader alone does not close P4.

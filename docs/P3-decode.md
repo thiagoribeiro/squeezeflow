@@ -1,248 +1,243 @@
-# P3.5 — IQ2 na geração de tokens
+# P3.5 — IQ2 in token generation
 
-P3.4 passou para uma Q de prefill na engine real. O decode usa outra
-execução: uma camada inteira fundida por token. O operador M=1 passou
-isoladamente na NPU em
-`artifacts/p3/decode/gemv-20261204T162238.654892Z/result.json`, com
-`isolated_M1_GEMV_pass` e `hardware_dispatch: true`.
-Ele não substitui o decode do modelo nesta etapa. Compilação inicial registrada em
+P3.4 passed for a prefill Q in the real engine. Decode uses another execution:
+one whole fused layer per token. The M=1 operator passed in isolation on the
+NPU in `artifacts/p3/decode/gemv-20261204T162238.654892Z/result.json`, with
+`isolated_M1_GEMV_pass` and `hardware_dispatch: true`. It does not replace the
+model's decode at this step. The initial compilation is recorded in
 `artifacts/p3/decode/gemv-20261204T161227.917620Z/result.json`, status
 `compile_pass`, `hardware_dispatch: false`.
 
-Oito probes sintéticos e nove Gemma coincidiram em bits com o SDK e com
-o modelo host de 64 parciais. Capturas, fontes, imagens, instruções e
-as 120 amostras de dispatch foram conferidas na consolidação
-`artifacts/p3/decode/gemv-decision.json`. As fontes validadas foram
-preservadas em `artifacts/p3/decode/validated-m1-sources/` antes das
-adições de diagnóstico.
+Eight synthetic and nine Gemma probes matched the SDK and the host model of 64
+partials bit for bit. Captures, sources, images, instructions and the 120
+dispatch samples were checked in the consolidation
+`artifacts/p3/decode/gemv-decision.json`. The validated sources were preserved
+in `artifacts/p3/decode/validated-m1-sources/` before the diagnostic additions.
 
-| Caso | IQ2 completo | Controle SDK BF16 expandido |
+| Case | Full IQ2 | Expanded BF16 SDK control |
 | --- | ---: | ---: |
-| K512/N128 sintético | 0,131 ms | 0,095 ms |
-| K1536/N2048 Gemma Q | 1,292 ms | 0,192 ms |
+| Synthetic K512/N128 | 0.131 ms | 0.095 ms |
+| Gemma Q K1536/N2048 | 1.292 ms | 0.192 ms |
 
-São medianas de três rodadas de dez chamadas numa sessão. O real IQ2
-levou 6,74 vezes o tempo do controle com pesos já expandidos. Não é
-uma comparação de tokens/s com o modelo Q4NX. A correção permite
-continuar, mas ainda não há vantagem de velocidade. O perfil posterior
-abaixo apontou para o decoder como primeiro alvo de otimização.
+These are medians of three rounds of ten calls in one session. The real IQ2
+took 6.74 times the time of the control with already-expanded weights. It is
+not a tokens/s comparison with the Q4NX model. Correctness allows continuing,
+but there is no speed advantage yet. The later profile below pointed to the
+decoder as the first optimization target.
 
-## Reproduzir a comparação
+## Reproducing the comparison
 
-No terminal do host:
+In the host terminal:
 
 ```bash
 bash scripts/start-p3-decode-fast.sh
 ```
 
-Reutiliza o tensor Gemma já adquirido no P3.4 e sua captura de ativações;
-não baixa outro modelo nem inicia o servidor FastFlowLM. O caso real é
-K1536/N2048, Q da camada 0, com M=1. O controle sintético é K512/N128.
-Os resultados ficam em `artifacts/p3/decode/gemv-*/result.json`.
-Somente `isolated_M1_GEMV_pass` com `hardware_dispatch: true` aprova
-essa prova isolada. `compile_pass` e `host_contract_pass` não a aprovam.
+Reuses the Gemma tensor already acquired in P3.4 and its activation capture; it
+does not download another model nor start the FastFlowLM server. The real case
+is K1536/N2048, layer 0's Q, with M=1. The synthetic control is K512/N128.
+Results go in `artifacts/p3/decode/gemv-*/result.json`. Only
+`isolated_M1_GEMV_pass` with `hardware_dispatch: true` approves this isolated
+proof. `compile_pass` and `host_contract_pass` do not.
 
-Esse comando compara os decoders atual, unrolled66 e aligned68. Para
-repetir somente o teste completo original: `bash scripts/start-p3-decode.sh`.
-Para repetir o perfil: acrescentar `--profile` ao comando original.
-Sem hardware, compilar as variantes:
+This command compares the current, unrolled66 and aligned68 decoders. To repeat
+only the original full test: `bash scripts/start-p3-decode.sh`. To repeat the
+profile: add `--profile` to the original command. Without hardware, compile the
+variants:
 
 ```bash
 bash scripts/start-p3-decode-fast.sh --compile-only
 ```
 
-## Operador e critérios
+## Operator and criteria
 
-O ABI nativo tem A[K] em BF16, pesos IQ2 compactos e C[N] em BF16. Não
-há linhas M adicionais de padding nem matriz de pesos expandida na DDR.
-O cache compacto preserva o layout reversível `n8k256-ggml66-v1`.
+The native ABI has A[K] in BF16, compact IQ2 weights and C[N] in BF16. There are
+no extra padding M rows nor an expanded weight matrix in DDR. The compact cache
+keeps the reversible layout `n8k256-ggml66-v1`.
 
-Oito cores recebem grupos de oito saídas. Cada bloco IQ2 n8/K256 vira
-4.096 bytes BF16 locais, consumidos imediatamente por um produto
-matriz-vetor. A acumulação mantém 64 parciais FP32 por saída ao longo
-de todo K; só a última fatia reduz e arredonda a BF16/RNE. Esse caminho
-usa BF16 direto, sem a conversão BFP do prefill. Portanto é outro contrato
-aritmético, explicitamente comparado com o `mv` BF16 do SDK fixado.
+Eight cores receive groups of eight outputs. Each n8/K256 IQ2 block becomes
+4,096 local BF16 bytes, consumed immediately by a matrix-vector product.
+Accumulation keeps 64 FP32 partials per output over all of K; only the last
+slice reduces and rounds to BF16/RNE. This path uses BF16 directly, without the
+prefill's BFP conversion. It is therefore a different arithmetic contract,
+explicitly compared with the pinned SDK's BF16 `mv`.
 
-O controle independente executa `aie.iron.kernels.mv`, row-major,
-`vec_size=64`, sobre os mesmos pesos IQ2 dequantizados pelo oráculo GGML.
-Ele recebe BF16 expandido apenas para validação. A prova exige igualdade
-bit a bit com esse controle e o orçamento numérico original do SDK, sem
-ampliação. A tolerância genérica desse `mv` é rtol=0,05/atol=0,5; ela não
-substitui a exigência de igualdade em bits. Um modelo host de 64 parciais
-e redução por metades fornece diagnóstico adicional, sem alegar emulação
-completa da aritmética FP32 da AIE.
+The independent control runs `aie.iron.kernels.mv`, row-major, `vec_size=64`,
+over the same IQ2 weights dequantized by the GGML oracle. It receives expanded
+BF16 only for validation. The proof requires bit equality with this control and
+the SDK's original numerical budget, without widening. The generic tolerance of
+that `mv` is rtol=0.05/atol=0.5; it does not replace the bit-equality
+requirement. A host model of 64 partials and halving reduction gives additional
+diagnosis, without claiming full emulation of the AIE's FP32 arithmetic.
 
-Os probes incluem A aleatório, zeros, one-hot em 0/255/256/K−1, troca dos
-pesos por escalas zero e restauração. No Gemma, também usam a primeira
-linha capturada no prefill aprovado. Essa é uma ativação real, mas **não
-é uma captura do decode**. O benchmark ocorre depois da correção, em três
-rodadas de dez chamadas, alternando a ordem por seed fixa. A saída é
-reconferida após cada rodada. Os tempos primários são dispatch HRX real;
-a calibração vazia não serve como critério de correção.
+The probes include random A, zeros, one-hot at 0/255/256/K−1, swapping the
+weights for zero scales and restoring them. For Gemma, they also use the first
+row captured in the approved prefill. That is a real activation, but **not a
+decode capture**. The benchmark happens after correctness, in three rounds of
+ten calls, alternating the order with a fixed seed. The output is rechecked
+after each round. The primary times are real HRX dispatch; the empty
+calibration is not a correctness criterion.
 
-## Memória e DMA compilados
+## Compiled memory and DMA
 
-Em ambas as shapes, cada core declara 8.256 bytes de FIFO/scratch mais
-4.096 de reserva de dados: 12.352 bytes, 98.816 nos oito cores. O compilador
-mediu stack de 1.408 bytes por core; código, stack, alinhamento e runtime
-ficam fora daquele total declarado. O scratch não cresce com K/N.
+In both shapes, each core declares 8,256 bytes of FIFO/scratch plus a 4,096
+data reservation: 12,352 bytes, 98,816 across the eight cores. The compiler
+measured a stack of 1,408 bytes per core; code, stack, alignment and runtime
+are outside that declared total. Scratch does not grow with K/N.
 
-São 17 tarefas DMA em um grupo: uma A compartilhada, oito IQ2 e oito C,
-todas aguardadas e liberadas. No Gemma, a programação lê 98.304 bytes de
-A, 811.008 de IQ2 e escreve 4.096 de C por chamada. São payloads, não
-memória efetivamente reservada pelo runtime. A repete pela dimensão N.
-O controle mantém A inteiro no core e lê pesos BF16 expandidos; diferenças
-de tempo entre ambos incluem esses cronogramas distintos.
+There are 17 DMA tasks in one group: one shared A, eight IQ2 and eight C, all
+awaited and released. For Gemma, the program reads 98,304 bytes of A and 811,008
+of IQ2 and writes 4,096 of C per call. These are payloads, not memory actually
+reserved by the runtime. A repeats along the N dimension. The control keeps all
+of A on the core and reads expanded BF16 weights; time differences between them
+include these different schedules.
 
-## Diagnóstico na NPU
+## Diagnosis on the NPU
 
-Além da projeção completa e do SDK, `--profile` adiciona:
+Besides the full projection and the SDK, `--profile` adds:
 
-- `transfer`: consome os mesmos FIFOs A/IQ2 e escreve zeros, sem decode/MAC.
-- `decode_only`: descompacta IQ2 para BF16 local e escreve zeros, sem MAC.
-- `mac_only`: calcula com pesos BF16 locais zerados, consumindo o stream
-  IQ2 sem descompactá-lo. Deve retornar zeros; não é uma projeção real.
+- `transfer`: consumes the same A/IQ2 FIFOs and writes zeros, without
+  decode/MAC.
+- `decode_only`: unpacks IQ2 to local BF16 and writes zeros, without MAC.
+- `mac_only`: computes with zeroed local BF16 weights, consuming the IQ2 stream
+  without unpacking it. It must return zeros; it is not a real projection.
 
-Os modos mantêm o ABI, payloads DMA, 17 tarefas e 12.352 bytes declarados
-por core. A auditoria do IR conferiu as chamadas de kernel de cada modo:
-decode e MAC no completo; somente zero no transfer; decode e zero no
-decode-only; preparação de pesos zero e MAC no MAC-only. Evidência:
-`artifacts/p3/decode/profile-build-audit.json`, compilação
-`gemv-20261204T162532.652741Z/result.json`, sem despacho em hardware.
-Na preparação, os 94 testes host passaram. A execução posterior
-`artifacts/p3/decode/gemv-20261204T163122.320707Z/result.json` aprovou
-novamente os 17 probes completos e os seis diagnósticos nas duas shapes.
-As saídas zero e as 300 amostras temporizadas foram conferidas em
-`artifacts/p3/decode/profile-decision.json`, com fontes preservadas em
-`validated-profile-sources/` antes da otimização.
+The modes keep the ABI, DMA payloads, 17 tasks and 12,352 declared bytes per
+core. The IR audit checked each mode's kernel calls: decode and MAC in the full
+one; only zero in transfer; decode and zero in decode-only; zero-weight
+preparation and MAC in MAC-only. Evidence:
+`artifacts/p3/decode/profile-build-audit.json`, compilation
+`gemv-20261204T162532.652741Z/result.json`, without hardware dispatch. During
+preparation, the 94 host tests passed. The later run
+`artifacts/p3/decode/gemv-20261204T163122.320707Z/result.json` again approved
+the 17 full probes and the six diagnostics in both shapes. The zero outputs and
+the 300 timed samples were checked in `artifacts/p3/decode/profile-decision.json`,
+with sources preserved in `validated-profile-sources/` before optimization.
 
-| Modo | Sintético K512/N128 | Gemma K1536/N2048 |
+| Mode | Synthetic K512/N128 | Gemma K1536/N2048 |
 | --- | ---: | ---: |
-| Completo IQ2 | 0,131 ms | 1,287 ms |
-| SDK BF16 expandido | 0,098 ms | 0,192 ms |
-| Transferências | 0,097 ms | 0,109 ms |
-| Decode sem MAC | 0,121 ms | 1,179 ms |
-| MAC com pesos locais zero | 0,101 ms | 0,209 ms |
+| Full IQ2 | 0.131 ms | 1.287 ms |
+| Expanded BF16 SDK | 0.098 ms | 0.192 ms |
+| Transfers | 0.097 ms | 0.109 ms |
+| Decode without MAC | 0.121 ms | 1.179 ms |
+| MAC with zero local weights | 0.101 ms | 0.209 ms |
 
-Antes de medir, os controles devem escrever zero sobre um buffer
-inicializado com NaNs e repetir o resultado com outra entrada A. A
-projeção completa repete todos os probes anteriores. Os cinco modos
-são medidos em ordem embaralhada nas mesmas três rodadas. Nenhuma taxa
-de processamento de pesos é atribuída aos modos que não são projeções.
+Before measuring, the controls must write zero over a buffer initialized with
+NaNs and repeat the result with another input A. The full projection repeats all
+the earlier probes. The five modes are measured in shuffled order in the same
+three rounds. No weight processing rate is assigned to the modes that are not
+projections.
 
-Desabilitar partes muda a sobreposição e a pressão nos FIFOs. Os tempos
-não são parcelas aditivas: não subtrair modos para declarar um tempo
-exato de decode ou MAC. O decode-only permanecer próximo do completo,
-enquanto MAC-only e transfer ficam bem abaixo, torna o decoder o primeiro
-alvo. Isso não isola qual instrução do decoder custa mais.
+Disabling parts changes overlap and FIFO pressure. The times are not additive
+components: do not subtract modes to claim an exact decode or MAC time.
+Decode-only staying close to the full one, while MAC-only and transfer stay
+well below, makes the decoder the first target. This does not isolate which
+decoder instruction costs the most.
 
-## Comparação dos decoders aprovada
+## Approved decoder comparison
 
-`start-p3-decode-fast.sh` mantém o baseline `vector` de 66 bytes e o
-controle BF16 independente do SDK. Acrescenta duas projeções completas:
+`start-p3-decode-fast.sh` keeps the 66-byte `vector` baseline and the SDK's
+independent BF16 control. It adds two full projections:
 
-- `unrolled66`: mesmos blocos GGML66; desenrola explicitamente o laço
-  de quatro seletores de grid/sinal, permitindo escalonar as leituras.
-- `aligned68`: usa o mesmo desenrolamento e acrescenta dois bytes zero
-  após a escala FP16. Os grupos ficam alinhados para leituras de palavras
-  de 32 bits. Índices e metadados são os originais, sem mudar a quantização.
+- `unrolled66`: same GGML66 blocks; explicitly unrolls the loop of four
+  grid/sign selectors, allowing the loads to be scheduled.
+- `aligned68`: uses the same unrolling and adds two zero bytes after the FP16
+  scale. The groups become aligned for 32-bit word loads. Indices and metadata
+  are the original ones, without changing the quantization.
 
-Os candidatos mantêm o MAC FP32, sua redução, BF16/RNE, oito cores e
-17 tarefas DMA. O preparador muda os bytes compactos uma vez, no cache,
-fora da região temporizada. O layout aligned68 tem 835.584 bytes no
-Gemma, contra 811.008 no original (+24 KiB, 3,03%). Seu FIFO Q passa de
-528 a 544 bytes; o total declarado aumenta de 12.352 para 12.384 bytes
-por core (+32). Não há matriz de pesos expandida na inferência nativa.
-Esses payloads não equivalem ao consumo de RAM efetivamente alocado.
+The candidates keep the FP32 MAC, its reduction, BF16/RNE, eight cores and 17
+DMA tasks. The preparer changes the compact bytes once, in the cache, outside
+the timed region. The aligned68 layout has 835,584 bytes for Gemma, against
+811,008 for the original (+24 KiB, 3.03%). Its Q FIFO goes from 528 to 544
+bytes; the declared total rises from 12,352 to 12,384 bytes per core (+32).
+There is no expanded weight matrix in native inference. These payloads are not
+equivalent to the RAM actually allocated.
 
-Os dois parsers C++ foram comparados no host com o oráculo GGML em
-40.108.032 pesos cada: todas as combinações de grid/sinal/subescala,
-todas as escalas FP16 finitas com as 16 subescalas, aleatórios e o tensor
-Gemma inteiro. Os bits BF16 coincidem. A recuperação de todos os bytes
-originais e as caminhadas DMA nos limites de K/N também passaram. Os
-100 testes host passaram. Evidência: `artifacts/p3/decode/fast-host.json`.
+The two C++ parsers were compared on the host with the GGML oracle on
+40,108,032 weights each: all grid/sign/sub-scale combinations, all finite FP16
+scales with the 16 sub-scales, random ones and the whole Gemma tensor. The BF16
+bits match. Recovery of all original bytes and the DMA walks at the K/N limits
+also passed. The 100 host tests passed. Evidence:
+`artifacts/p3/decode/fast-host.json`.
 
-O build `gemv-20261204T163716.805913Z/result.json` tem `compile_pass`,
-`hardware_dispatch: false`; ambos os casos e candidatos compilaram.
-A execução posterior
-`artifacts/p3/decode/gemv-20261204T164030.671249Z/result.json` aprovou
-as duas variantes na NPU. Cada uma repetiu os 17 probes com igualdade
-ao SDK e ao modelo host em bits; a saída foi reconferida após cada rodada.
-As 240 amostras de dispatch, fontes, imagens/instruções, cache reversível
-e captura CPU foram conferidos em `artifacts/p3/decode/fast-decision.json`.
-As fontes foram preservadas em `validated-fast-sources/`.
+The build `gemv-20261204T163716.805913Z/result.json` has `compile_pass`,
+`hardware_dispatch: false`; both cases and candidates compiled. The later run
+`artifacts/p3/decode/gemv-20261204T164030.671249Z/result.json` approved both
+variants on the NPU. Each repeated the 17 probes with bit equality to the SDK
+and the host model; the output was rechecked after every round. The 240
+dispatch samples, sources, images/instructions, reversible cache and CPU
+capture were checked in `artifacts/p3/decode/fast-decision.json`. The sources
+were preserved in `validated-fast-sources/`.
 
-| Projeção completa | Sintético K512/N128 | Gemma K1536/N2048 |
+| Full projection | Synthetic K512/N128 | Gemma K1536/N2048 |
 | --- | ---: | ---: |
-| Decoder original, GGML66 | 0,132 ms | 1,286 ms |
-| unrolled66 | 0,130 ms | 1,088 ms |
-| aligned68 | 0,131 ms | 1,075 ms |
-| SDK BF16 expandido | 0,097 ms | 0,192 ms |
+| Original decoder, GGML66 | 0.132 ms | 1.286 ms |
+| unrolled66 | 0.130 ms | 1.088 ms |
+| aligned68 | 0.131 ms | 1.075 ms |
+| Expanded BF16 SDK | 0.097 ms | 0.192 ms |
 
-Decisão: usar **unrolled66 na próxima integração M=1**. No real, o
-tempo caiu 15,43% frente ao original, mantendo 811.008 bytes compactos
-e 12.352 bytes locais declarados por core. As medianas por rodada foram
-1,086 / 1,091 / 1,086 ms, contra 1,289 / 1,285 / 1,283 ms do baseline.
-No sintético, a diferença é pequena frente à dispersão das amostras.
+Decision: use **unrolled66 in the next M=1 integration**. On the real case, the
+time dropped 15.43% against the original, keeping 811,008 compact bytes and
+12,352 declared local bytes per core. The per-round medians were 1.086 / 1.091
+/ 1.086 ms, against the baseline's 1.289 / 1.285 / 1.283 ms. On the synthetic
+case, the difference is small relative to the spread of the samples.
 
-O aligned68 reduziu mais 1,23% frente ao unrolled66 nessa sessão, por
-3,03% adicionais de cache e 32 bytes locais por core. O ganho incremental
-pequeno numa única sessão não justifica promovê-lo como padrão deste
-trabalho de memória. Ele permanece disponível para outras condições.
-O default do benchmark continua `vector`, preservando o controle histórico;
-a seleção para a integração fica registrada na decisão.
+aligned68 cut a further 1.23% against unrolled66 in that session, for 3.03%
+more cache and 32 local bytes per core. The small incremental gain in a single
+session does not justify promoting it as the default for this memory work. It
+stays available for other conditions. The benchmark default stays `vector`,
+keeping the historical control; the choice for integration is recorded in the
+decision.
 
-A projeção selecionada ainda leva 5,68 vezes o tempo do controle BF16
-expandido. Esses tempos não medem o modelo inteiro nem decode IQ2 dentro
-da engine; não se afirma ganho global de RAM, tokens/s ou qualidade.
+The selected projection still takes 5.68 times the time of the expanded BF16
+control. These times do not measure the whole model nor IQ2 decode inside the
+engine; no global RAM, tokens/s or quality gain is claimed.
 
-## Integração que falta
+## Remaining integration
 
-A auditoria em `artifacts/p3/decode/host-reference.json` fixa os hashes do
-SDK e registra os três caminhos: runlist sem preempção (`*_layer_run`),
-dispatch imediato com preempção (`*_layer`) e prefill token a token de
-prompts curtos (`*_layer_mv`). Os hooks trabalham sobre a camada completa.
-`q_swa_proj` pertence ao prefill por chunks e não intercepta esse decode.
+The audit in `artifacts/p3/decode/host-reference.json` pins the SDK hashes and
+records the three paths: runlist without preemption (`*_layer_run`), immediate
+dispatch with preemption (`*_layer`) and token-by-token prefill of short
+prompts (`*_layer_mv`). The hooks work on the whole layer. `q_swa_proj` belongs
+to chunked prefill and does not intercept this decode.
 
-No `DecodeLayer`, `design.py::proj_core` percorre q/k/v, o, up/gate e down
-nos mesmos workers. `decode_proj_main.cc::proj_accumulate` consome Q4NX;
-a saída segue por pares de cores e pacotes para norm/RoPE/atenção.
-Após a aprovação isolada, integrar Q IQ2 exige adaptar o stream de pesos
-e o worker da camada fundida, preservar a entrada após RMS norm, manter
-K/V Q4NX e preservar a ordem dos pacotes antes de norm/RoPE. Também será
-preciso provar que o caminho de runlist realmente consome essa saída.
-Somente chamar uma GEMV entre duas camadas não substitui a Q interna.
+In `DecodeLayer`, `design.py::proj_core` goes through q/k/v, o, up/gate and down
+on the same workers. `decode_proj_main.cc::proj_accumulate` consumes Q4NX; the
+output moves through core pairs and packets to norm/RoPE/attention. After the
+isolated approval, integrating IQ2 Q requires adapting the weight stream and
+the fused layer's worker, keeping the input after RMS norm, keeping Q4NX K/V
+and preserving the packet order before norm/RoPE. It must also be proven that
+the runlist path really consumes that output. Merely calling a GEMV between two
+layers does not replace the internal Q.
 
-### Próximo contrato de integração
+### Next integration contract
 
-1. Acrescentar um formato explícito IQ2 para Q da camada 0, mantendo K/V
-   e demais projeções Q4NX. O descritor atual só distingue Q4NX de BF16;
-   não tratar bytes IQ2 como se fossem um bloco Q4NX válido.
-2. Adaptar os tiles n8/K256 do operador isolado às 16 unidades de projeção
-   do `DecodeLayer`, às bandas de saída e aos pares que formam os pacotes.
-   Conferir cada caminhada de pesos e seus offsets antes de despachar.
-3. Consumir a ativação produzida pelo RMS norm da própria camada; entregar
-   Q ao consumidor existente antes de head norm/RoPE. Validar Q contra
-   controle independente com os mesmos pesos IQ2, sem exigir identidade
-   com os valores da quantização Q4NX original.
-4. Validar primeiro uma camada fundida e seu efeito em x/KV; só depois
-   conectá-la ao bundle da engine. O contrato numérico é o BF16/RNE com
-   64 parciais FP32 já aprovado. Uma captura de prefill não substitui uma
-   captura do decode na aceitação da engine.
-5. Conferir o consumo efetivo no runlist e a seleção por camada. Os
-   caminhos imediato com preempção e de prompt curto precisam preservar
-   seu comportamento ou rejeitar a configuração explicitamente antes do
-   despacho, sem executar silenciosamente o kernel incorreto.
+1. Add an explicit IQ2 format for layer 0's Q, keeping K/V and the other
+   projections Q4NX. The current descriptor only distinguishes Q4NX from BF16;
+   do not treat IQ2 bytes as if they were a valid Q4NX block.
+2. Adapt the isolated operator's n8/K256 tiles to the `DecodeLayer`'s 16
+   projection units, output bands and the pairs that form the packets. Check
+   every weight walk and its offsets before dispatching.
+3. Consume the activation produced by the layer's own RMS norm; deliver Q to
+   the existing consumer before head norm/RoPE. Validate Q against an
+   independent control with the same IQ2 weights, without requiring identity
+   with the original Q4NX quantization's values.
+4. Validate one fused layer and its effect on x/KV first; only then connect it
+   to the engine bundle. The numerical contract is the already-approved BF16/RNE
+   with 64 FP32 partials. A prefill capture does not replace a decode capture
+   in the engine's acceptance.
+5. Check actual consumption in the runlist and the per-layer selection. The
+   immediate-with-preemption and short-prompt paths must keep their behavior or
+   reject the configuration explicitly before dispatch, without silently
+   running the wrong kernel.
 
-O P3.5 completo, modelo IQ2 completo, economia de RAM, tokens/s e qualidade
-continuam pendentes. A correção isolada M=1, o perfil e a escolha do decoder
-passaram; o próximo marco é a integração da projeção interna da camada.
+Full P3.5, the whole IQ2 model, RAM savings, tokens/s and quality remain
+pending. The isolated M=1 correctness, the profile and the decoder choice
+passed; the next milestone is integrating the layer's internal projection.
 
-Essa ponte já foi implementada e compilada: preserva o transporte SDK,
-marca explicitamente os quadros Q IQ2 e reutiliza os estágios da camada.
-A referência CPU e a execução da camada mista na NPU passaram: 20 checagens
-em quatro contextos. O bundle para testar a compatibilidade do motor em
-modo Q4NX também compilou, com 110 testes host aprovados. Próximo comando:
-`bash scripts/start-p35-engine.sh`. Contratos em [P3-layer.md](P3-layer.md)
-e [P35-engine.md](P35-engine.md).
+That bridge has since been implemented and compiled: it keeps the SDK transport,
+explicitly marks the IQ2 Q frames and reuses the layer's stages. The CPU
+reference and the mixed layer's run on the NPU passed: 20 checks in four
+contexts. The bundle to test engine compatibility in Q4NX mode also compiled,
+with 110 host tests passing. Next command: `bash scripts/start-p35-engine.sh`.
+Contracts in [P3-layer.md](P3-layer.md) and [P35-engine.md](P35-engine.md).

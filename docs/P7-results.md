@@ -1,96 +1,95 @@
-# P7 — Resultados
+# P7 — Results
 
-Medido em 2026-12-06 neste notebook (Ryzen AI 5 330, NPU XDNA2), com o
-GGUF `Gemma-4-E2B-it-IQ2_XXS.gguf` (SHA do publisher conferido pelo runner),
-`temperature=0`, contexto de 2048 e o mesmo coletor do P4 (`p0_baseline`).
+Measured on 2026-12-06 on this laptop (Ryzen AI 5 330, XDNA2 NPU), with the GGUF
+`Gemma-4-E2B-it-IQ2_XXS.gguf` (publisher SHA checked by the runner),
+`temperature=0`, a context of 2048 and P4's collector (`p0_baseline`).
 
-## Velocidade e memória
+## Speed and memory
 
-| Rota | Decode (tok/s) | Prefill (tok/s) | PSS pico | Evidência |
+| Route | Decode (tok/s) | Prefill (tok/s) | Peak PSS | Evidence |
 |---|---|---|---|---|
-| llama.cpp CPU (`b9fcf77`, 6 threads) | 25,6–26,4 | 75–93 (prompts de 6–10 tokens) | — | `artifacts/p4/reference/run-20261206T005248.544357Z/llama-server.log` |
-| P6 (prompt NPU, decode CPU) | 15,3–15,5 | 26–28 | — | `docs/P6-results.md` |
-| FLM stock (Q4NX, outro checkpoint) | ~27,7 | — | 5,77 GiB | P0/P4.3 |
-| **P7 v1** (blocos de 5120 B) | **30,0** | 36,5 | 2,05 GiB | `artifacts/p7/engine/run-20261206T021744.588868Z` |
-| **P7.1** (blocos compactos) | **32,5** | **43,1** | **1,74 GiB** | `artifacts/p7/engine-compact/run-20261206T023619.729984Z` |
+| llama.cpp CPU (`b9fcf77`, 6 threads) | 25.6–26.4 | 75–93 (6–10-token prompts) | — | `artifacts/p4/reference/run-20261206T005248.544357Z/llama-server.log` |
+| P6 (NPU prompt, CPU decode) | 15.3–15.5 | 26–28 | — | `docs/P6-results.md` |
+| Stock FLM (Q4NX, another checkpoint) | ~27.7 | — | 5.77 GiB | P0/P4.3 |
+| **P7 v1** (5120-byte blocks) | **30.0** | 36.5 | 2.05 GiB | `artifacts/p7/engine/run-20261206T021744.588868Z` |
+| **P7.1** (compact blocks) | **32.5** | **43.1** | **1.74 GiB** | `artifacts/p7/engine-compact/run-20261206T023619.729984Z` |
 
-Notas da tabela:
+Notes on the table:
 
-- O P7.1 roda 128 tokens com o prompt "Explain in detail how a CPU cache
-  works." O P7 v1 usa o prompt do P4, com 17 tokens de resposta.
-- **Tempo por token no P7.1** (mediana):
-  - 22,9 ms nas 35 camadas, numa runlist;
-  - 8,0 ms na head Q5_K na CPU;
-  - 0,04 ms no embedding.
-- **Pesos das camadas em RAM** (blobs IQ2P): 1,23 GB no v1 e 0,89 GB no
-  P7.1. Fora os embeddings Q5_K, que continuam no mmap do GGUF.
-- **PSS do P7.1:** 1.123 MB de Shmem (BOs da NPU), 373 MB anônimos e 329 MB
-  de arquivo (as páginas do GGUF).
+- P7.1 runs 128 tokens with the prompt "Explain in detail how a CPU cache
+  works." P7 v1 uses P4's prompt, with a 17-token answer.
+- **Time per token in P7.1** (median):
+  - 22.9 ms in the 35 layers, in one runlist;
+  - 8.0 ms in the Q5_K head on the CPU;
+  - 0.04 ms in the embedding.
+- **Layer weights in RAM** (IQ2P blobs): 1.23 GB in v1 and 0.89 GB in P7.1.
+  This excludes the Q5_K embeddings, which stay in the GGUF mmap.
+- **P7.1 PSS:** 1,123 MB of Shmem (NPU BOs), 373 MB anonymous and 329 MB of
+  file pages (the GGUF's pages).
 
-## Tempo de uma camada na NPU (µs, `run_iters`, contexto 100, pesos reais)
+## Time of one layer on the NPU (µs, `run_iters`, context 100, real weights)
 
-| Tipo (camadas) | Stock Q4NX | P7 v1 | P7.1 |
+| Type (layers) | Stock Q4NX | P7 v1 | P7.1 |
 |---|---|---|---|
-| swa com down Q2_K (0–3) | 549 | 796 | 502 |
+| swa with Q2_K down (0–3) | 549 | 796 | 502 |
 | swa (5–8, 10–13) | 546 | — | 497 |
 | global (4, 9, 14) | 614 | 626 | 563 |
-| swa_skip (15–33, sem 19/24/29/34) | 798 | 759 | 660 |
+| swa_skip (15–33, except 19/24/29/34) | 798 | 759 | 660 |
 | global_skip (19, 24, 29, 34) | 847 | 811 | 701 |
 
-O que os tempos mostram:
+What the times show:
 
-- **A camada não é limitada pelo cálculo.** Sem o cálculo IQ2, a swa_skip
-  mede 662 µs contra 660 com o cálculo.
-- Pela regressão, cada camada tem **~300–400 µs fixos** (atenção, normas,
-  estágios do design) e lê os pesos a ~110 GB/s marginais.
-- **O ganho do P7.1 vem de mover menos bytes:**
-  - cerca de −30% em o, up, gate e down;
-  - Q2_K de 4 para 2 bits por código;
-  - q em um objeto, e só k|v em dois.
+- **The layer is not compute-bound.** Without the IQ2 arithmetic, swa_skip
+  measures 662 µs against 660 with it.
+- By regression, each layer has **~300–400 µs of fixed cost** (attention,
+  norms, design stages) and reads weights at a marginal ~110 GB/s.
+- **P7.1's gain comes from moving fewer bytes:**
+  - about −30% in o, up, gate and down;
+  - Q2_K from 4 to 2 bits per code;
+  - q in one object, and only k|v in two.
 
-## Precisão contra o llama.cpp (mesmo GGUF)
+## Precision against llama.cpp (same GGUF)
 
-Comparação teacher-forced (`scripts/p42_reference.py`): o llama.cpp CPU vê o
-mesmo prefixo que a NPU em cada posição.
-Evidência: `artifacts/p4/reference/run-20261206T084146.803095Z/result.json`.
+Teacher-forced comparison (`scripts/p42_reference.py`): llama.cpp on the CPU
+sees the same prefix as the NPU at every position.
+Evidence: `artifacts/p4/reference/run-20261206T084146.803095Z/result.json`.
 
-| Rota | Posições | Mesmo argmax | Diferença de logprob (mediana / p95) | Token da NPU fora do top-10 do llama.cpp |
+| Route | Positions | Same argmax | Logprob difference (median / p95) | NPU token outside llama.cpp's top 10 |
 |---|---|---|---|---|
-| P4.1 (GEMV fp32, sem a camada fundida) | 95 | 96,8% | 0,036 / 0,28 | 0 |
-| P7.1, requisição 0 | 128 | 98,4% | 0,039 / 0,25 | 0 |
-| P7.1, requisição 1 | 128 | 96,1% | 0,025 / 0,35 | 0 |
+| P4.1 (fp32 GEMV, without the fused layer) | 95 | 96.8% | 0.036 / 0.28 | 0 |
+| P7.1, request 0 | 128 | 98.4% | 0.039 / 0.25 | 0 |
+| P7.1, request 1 | 128 | 96.1% | 0.025 / 0.35 | 0 |
 
-- As divergências de argmax acontecem onde o próprio llama.cpp tem margem
-  pequena entre os dois primeiros tokens (0,12–0,58 nat).
-- O P7.1 concorda com o llama.cpp tanto quanto o P4.1 concordava: a camada
-  fundida não perdeu precisão mensurável frente à rota anterior.
+- The argmax divergences happen where llama.cpp itself has a small margin
+  between its top two tokens (0.12–0.58 nat).
+- P7.1 agrees with llama.cpp as much as P4.1 did: the fused layer lost no
+  measurable precision compared with the previous route.
 
-## Limites
+## Limits
 
-- **Arredondamento:** a acumulação fp32 da NPU não reproduz bit a bit o
-  modelo numpy em ~3% das somas. Veja "Verificação" em `docs/P7.md`.
-  Algumas saídas da camada diferem em 1–2 ulps, e mais em valores perto de
-  zero.
-- **Determinismo:** o warmup e a amostra divergem porque o coletor muda o
-  prompt de sistema de propósito (`Trial 0000` / `Trial 0001`). Repetindo o
-  mesmo pedido (`start-p7.sh --repeat-first`), saem tokens e logprobs
-  idênticos: `artifacts/p7/engine-compact/run-20261206T055215.621269Z`
-  (`repeat_identical_to_trial_1: true`, 34,4 tok/s com 64 tokens).
-- **RAM:** os blocos IQ2P usam ~3,4 bits/peso (planos de bits), não os
-  2,06 do GGUF. O FIFO da camada exige blocos de tamanho uniforme, e
-  pli_gate/pli_up continuam em blocos de 16 KiB.
-- **Prefill:** passa um token por vez pela camada de decode. Fica acima do
-  P6, mas abaixo do llama.cpp (GEMM em lote).
-- **Head na CPU:** 6,3 ms no microbenchmark e 8 ms dentro do servidor. O
-  piso de leitura dos 277 MB da tabela é 4,5 ms (61 GB/s).
-- **Qualidade:** as respostas longas repetem, como no P4.2. Isso é qualidade
-  do IQ2_XXS e acontece também no llama.cpp.
+- **Rounding:** the NPU's fp32 accumulation does not reproduce the numpy model
+  bit for bit in ~3% of additions. See "Verification" in `docs/P7.md`. Some
+  layer outputs differ by 1–2 ulps, and more for values near zero.
+- **Determinism:** the warmup and the sample diverge because the collector
+  changes the system prompt on purpose (`Trial 0000` / `Trial 0001`).
+  Repeating the same request (`start-p7.sh --repeat-first`) gives identical
+  tokens and logprobs: `artifacts/p7/engine-compact/run-20261206T055215.621269Z`
+  (`repeat_identical_to_trial_1: true`, 34.4 tok/s with 64 tokens).
+- **RAM:** the IQ2P blocks use ~3.4 bits/weight (bit planes), not the GGUF's
+  2.06. The layer's FIFO requires uniformly sized blocks, and pli_gate/pli_up
+  are still in 16 KiB blocks.
+- **Prefill:** goes one token at a time through the decode layer. It beats P6
+  but stays below llama.cpp (batched GEMM).
+- **Head on the CPU:** 6.3 ms in the microbenchmark and 8 ms inside the server.
+  The read floor of the 277 MB table is 4.5 ms (61 GB/s).
+- **Quality:** long answers repeat, as in P4.2. That is IQ2_XXS quality, and it
+  happens in llama.cpp too.
 
-## Próximos passos possíveis
+## Possible next steps
 
-1. Compactar os blocos de pli_gate/pli_up (16 KiB → 3,5 KiB por bloco), o
-   que tira ~43 MB/token (≈0,9 ms).
-2. Prefill em lote (M>1) na camada fundida: os pesos lidos uma vez servem
-   vários tokens.
-3. Head: ~1,5 ms de diferença entre o benchmark e o servidor (threads,
-   frequência).
+1. Compact the pli_gate/pli_up blocks (16 KiB → 3.5 KiB per block), which
+   removes ~43 MB/token (≈0.9 ms).
+2. Batched prefill (M>1) in the fused layer: weights read once serve several
+   tokens.
+3. Head: a ~1.5 ms gap between the benchmark and the server (threads,
+   frequency).

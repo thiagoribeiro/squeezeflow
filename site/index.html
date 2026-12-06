@@ -40,9 +40,6 @@
   main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
   header.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .brand { font-weight: 700; letter-spacing: -0.01em; }
-  .lang button { font: inherit; font-size: 14px; background: none; border: 1px solid var(--border);
-                 color: var(--text-2); padding: 2px 10px; border-radius: 6px; cursor: pointer; }
-  .lang button[aria-pressed="true"] { color: var(--text); border-color: var(--text-2); }
   h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.15; letter-spacing: -0.02em; margin: 40px 0 12px; }
   h2 { font-size: 22px; margin: 48px 0 12px; letter-spacing: -0.01em; }
   h3 { font-size: 17px; margin: 0 0 4px; }
@@ -79,48 +76,38 @@
   code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; font-size: 14px; }
   pre { background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 14px; }
   footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
-  [data-l="pt"] { display: none; }
-  html[lang="pt-BR"] [data-l="pt"] { display: revert; }
-  html[lang="pt-BR"] [data-l="en"] { display: none; }
 </style>
 </head>
 <body>
 <main>
   <header class="top">
     <span class="brand">squeezeflow</span>
-    <span class="lang" role="group" aria-label="Language">
-      <button type="button" data-set="en" aria-pressed="true">EN</button>
-      <button type="button" data-set="pt-BR" aria-pressed="false">PT</button>
-    </span>
   </header>
 
   <h1>
-    <span data-l="en">2-bit GGUF models on the AMD XDNA2 NPU</span>
-    <span data-l="pt">Modelos GGUF de 2 bits na NPU AMD XDNA2</span>
+    2-bit GGUF models on the AMD XDNA2 NPU
   </h1>
   <p class="lead">
-    <span data-l="en">Weights stay compressed in RAM and are decoded on the NPU with no loss: the GGUF blocks are transcoded bit for bit. Prompt processing is faster than llama.cpp on the CPU, and so is generation. Every step was checked against llama.cpp on the same file.</span>
-    <span data-l="pt">Os pesos ficam comprimidos na RAM e a NPU os decodifica sem perda: os blocos GGUF são transcodificados bit a bit. O processamento do prompt e a geração são mais rápidos que o llama.cpp na CPU. Cada etapa foi conferida contra o llama.cpp no mesmo arquivo.</span>
+    Weights stay compressed in RAM and are decoded on the NPU with no loss: the GGUF blocks are transcoded bit for bit. Prompt processing is faster than llama.cpp on the CPU, and so is generation. Every step was checked against llama.cpp on the same file.
   </p>
   <p class="cta">
     <a href="https://github.com/thiagoribeiro/squeezeflow">GitHub</a>
     <a class="secondary" href="https://github.com/thiagoribeiro/squeezeflow/blob/main/docs/P8-results.md">
-      <span data-l="en">Results (PT)</span><span data-l="pt">Resultados</span></a>
+      Detailed results</a>
   </p>
 
   <div class="tiles">
     <div class="tile"><div class="num">141 tok/s</div>
-      <div class="lbl"><span data-l="en">prompt processing (llama.cpp CPU: 80–93)</span><span data-l="pt">prefill (llama.cpp CPU: 80–93)</span></div></div>
+      <div class="lbl">prompt processing (llama.cpp CPU: 80–93)</div></div>
     <div class="tile"><div class="num">54 tok/s</div>
-      <div class="lbl"><span data-l="en">generation while reusing the prompt (llama.cpp: ~26)</span><span data-l="pt">geração reaproveitando o prompt (llama.cpp: ~26)</span></div></div>
+      <div class="lbl">generation while reusing the prompt (llama.cpp: ~26)</div></div>
     <div class="tile"><div class="num">1.8 GiB</div>
-      <div class="lbl"><span data-l="en">peak server memory (stock FastFlowLM Q4NX: 5.8)</span><span data-l="pt">memória de pico do servidor (FastFlowLM Q4NX: 5,8)</span></div></div>
+      <div class="lbl">peak server memory (stock FastFlowLM Q4NX: 5.8)</div></div>
   </div>
 
-  <h2><span data-l="en">Speed against llama.cpp</span><span data-l="pt">Velocidade contra o llama.cpp</span></h2>
+  <h2>Speed against llama.cpp</h2>
   <p style="color:var(--text-2);margin:0;font-size:15px">
-    <span data-l="en">Gemma-4 E2B IQ2_XXS, same GGUF, same laptop (Ryzen AI 5 330, 16 GiB), greedy decoding. Tokens per second; higher is better.</span>
-    <span data-l="pt">Gemma-4 E2B IQ2_XXS, mesmo GGUF, mesmo notebook (Ryzen AI 5 330, 16 GiB), decodificação greedy. Tokens por segundo; maior é melhor.</span>
+    Gemma-4 E2B IQ2_XXS, same GGUF, same laptop (Ryzen AI 5 330, 16 GiB), greedy decoding. Tokens per second; higher is better.
   </p>
   <div class="legend">
     <span style="--c:var(--series-npu)">squeezeflow (NPU + CPU)</span>
@@ -128,77 +115,58 @@
   </div>
   <div class="chart-wrap" id="chart"><div class="tip" id="tip"></div></div>
   <details>
-    <summary><span data-l="en">Show as a table</span><span data-l="pt">Ver como tabela</span></summary>
+    <summary>Show as a table</summary>
     <table id="table"></table>
   </details>
 
-  <h2><span data-l="en">Precision</span><span data-l="pt">Precisão</span></h2>
+  <h2>Precision</h2>
   <p>
-    <span data-l="en">llama.cpp is teacher-forced on the NPU's own output: at every position it sees the same prefix and we compare its choice with the NPU's. The NPU picks llama.cpp's top token at <b>89–100%</b> of positions, depending on the prompt. Every disagreement falls where llama.cpp's own margin is small, and no NPU token ever left its top 10. An optimization was kept only if this agreement stayed the same. We rejected AMD's own prefill GEMM because it rounds to bfp16.</span>
-    <span data-l="pt">O llama.cpp roda em <i>teacher forcing</i> sobre a própria saída da NPU: em cada posição ele vê o mesmo prefixo, e comparamos a escolha dele com a da NPU. A NPU escolhe o token preferido do llama.cpp em <b>89–100%</b> das posições, conforme o prompt. Todas as discordâncias caem onde a margem do próprio llama.cpp é pequena, e nenhum token da NPU saiu do top-10 dele. Uma otimização só ficou se mantivesse essa concordância. O GEMM de prefill da própria AMD foi descartado porque arredonda para bfp16.</span>
+    llama.cpp is teacher-forced on the NPU's own output: at every position it sees the same prefix and we compare its choice with the NPU's. The NPU picks llama.cpp's top token at <b>89–100%</b> of positions, depending on the prompt. Every disagreement falls where llama.cpp's own margin is small, and no NPU token ever left its top 10. An optimization was kept only if this agreement stayed the same. We rejected AMD's own prefill GEMM because it rounds to bfp16.
   </p>
 
-  <h2><span data-l="en">How it works</span><span data-l="pt">Como funciona</span></h2>
+  <h2>How it works</h2>
   <div class="steps">
     <div class="step"><div class="n">1</div>
-      <h3><span data-l="en">Lossless transcoding</span><span data-l="pt">Transcodificação sem perda</span></h3>
-      <p><span data-l="en">GGUF blocks (IQ2_XXS, Q2_K, Q4_K) are rewritten as bit planes that the AIE cores decode with a few vector selects. Every weight comes out identical.</span>
-         <span data-l="pt">Os blocos GGUF (IQ2_XXS, Q2_K, Q4_K) viram planos de bits que os cores AIE decodificam com poucos <code>select</code> vetoriais. Cada peso sai idêntico.</span></p></div>
+      <h3>Lossless transcoding</h3>
+      <p>GGUF blocks (IQ2_XXS, Q2_K, Q4_K) are rewritten as bit planes that the AIE cores decode with a few vector selects. Every weight comes out identical.</p></div>
     <div class="step"><div class="n">2</div>
-      <h3><span data-l="en">FastFlowLM's fused layer</span><span data-l="pt">Camada fundida do FastFlowLM</span></h3>
-      <p><span data-l="en">A kernel overlay makes AMD's fused decode layer read the transcoded blocks. That is one NPU dispatch per layer, and all 35 layers go in one runlist.</span>
-         <span data-l="pt">Um kernel substituto faz a camada de decode fundida da AMD ler os blocos transcodificados. É uma chamada à NPU por camada, e as 35 camadas vão numa única lista de execução.</span></p></div>
+      <h3>FastFlowLM's fused layer</h3>
+      <p>A kernel overlay makes AMD's fused decode layer read the transcoded blocks. That is one NPU dispatch per layer, and all 35 layers go in one runlist.</p></div>
     <div class="step"><div class="n">3</div>
-      <h3><span data-l="en">Hybrid prompt path</span><span data-l="pt">Prefill híbrido</span></h3>
-      <p><span data-l="en">The NPU decodes each weight block once for 16 tokens, bit-identical per token to the decode kernel. Meanwhile the CPU runs norms, RoPE, K/V and exact attention in fp32.</span>
-         <span data-l="pt">A NPU decodifica cada bloco de pesos uma vez para 16 tokens, idêntico por token ao kernel de decode. Enquanto isso, a CPU calcula normas, RoPE, K/V e a atenção exata em fp32.</span></p></div>
+      <h3>Hybrid prompt path</h3>
+      <p>The NPU decodes each weight block once for 16 tokens, bit-identical per token to the decode kernel. Meanwhile the CPU runs norms, RoPE, K/V and exact attention in fp32.</p></div>
     <div class="step"><div class="n">4</div>
-      <h3><span data-l="en">Prompt-lookup speculation</span><span data-l="pt">Especulação por <i>prompt lookup</i></span></h3>
-      <p><span data-l="en">When the answer repeats text from the prompt or from itself, up to 16 drafted tokens are verified in one pass. A gate turns it off when it doesn't pay.</span>
-         <span data-l="pt">Quando a resposta repete trechos do prompt ou dela mesma, até 16 tokens propostos são conferidos numa passada. Um portão desliga a especulação quando ela não compensa.</span></p></div>
+      <h3>Prompt-lookup speculation</h3>
+      <p>When the answer repeats text from the prompt or from itself, up to 16 drafted tokens are verified in one pass. A gate turns it off when it doesn't pay.</p></div>
   </div>
 
-  <h2><span data-l="en">Limits</span><span data-l="pt">Limites</span></h2>
+  <h2>Limits</h2>
   <ul class="limits">
-    <li><span data-l="en">One model (Gemma-4 E2B) on one NPU generation (XDNA2, tested on "Krackan"). The fused layer is specific to this architecture.</span>
-        <span data-l="pt">Um modelo (Gemma-4 E2B) numa geração de NPU (XDNA2, testado no "Krackan"). A camada fundida é específica dessa arquitetura.</span></li>
-    <li><span data-l="en">A 2-bit E2B model makes mistakes and repeats itself, and llama.cpp does the same on the same file. This project is about the engine, not the model.</span>
-        <span data-l="pt">Um modelo E2B em 2 bits erra e repete, e o llama.cpp faz o mesmo com o mesmo arquivo. O foco é o motor, não o modelo.</span></li>
-    <li><span data-l="en">The 54 tok/s figure needs text that reuses the prompt. On brand-new text generation runs at ~32 tok/s.</span>
-        <span data-l="pt">Os 54 tok/s pedem texto que reaproveite o prompt. Em texto inteiramente novo, a geração fica em ~32 tok/s.</span></li>
-    <li><span data-l="en">It is an experiment, not a product. There is no one-command install yet, and it handles text only.</span>
-        <span data-l="pt">É um experimento, não um produto. Ainda não há instalação com um comando, e só há suporte a texto.</span></li>
+    <li>One model (Gemma-4 E2B) on one NPU generation (XDNA2, tested on "Krackan"). The fused layer is specific to this architecture.</li>
+    <li>A 2-bit E2B model makes mistakes and repeats itself, and llama.cpp does the same on the same file. This project is about the engine, not the model.</li>
+    <li>The 54 tok/s figure needs text that reuses the prompt. On brand-new text generation runs at ~32 tok/s.</li>
+    <li>It is an experiment, not a product. There is no one-command install yet, and it handles text only.</li>
   </ul>
 
   <footer>
-    <span data-l="en">MIT licensed. Independent project, not affiliated with AMD or FastFlowLM. It builds on the AMD FastFlow SDK / IRON and on GGML (see NOTICE). FastFlowLM NPU binaries are not redistributed.</span>
-    <span data-l="pt">Licença MIT. Projeto independente, sem vínculo com a AMD ou o FastFlowLM. Usa o AMD FastFlow SDK / IRON e o GGML (ver NOTICE). Os binários NPU do FastFlowLM não são redistribuídos.</span>
+    MIT licensed. Independent project, not affiliated with AMD or FastFlowLM. It builds on the AMD FastFlow SDK / IRON and on GGML (see NOTICE). FastFlowLM NPU binaries are not redistributed.
   </footer>
 </main>
 
 <script>
 (() => {
-  // Language: browser default, then the toggle.
-  const root = document.documentElement;
-  const setLang = (l) => {
-    root.lang = l;
-    document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.set === l)));
-    draw();
-  };
-  document.querySelectorAll('.lang button').forEach(b => b.addEventListener('click', () => setLang(b.dataset.set)));
-
   // Measured values (docs/P8-results.md). llama.cpp prefill is a measured range.
   const rows = [
-    { en: 'Prompt processing', pt: 'Prefill', npu: 141, cpu: 86.5, cpuLabel: '80–93' },
-    { en: 'Generation, new text', pt: 'Geração, texto novo', npu: 32, npuLabel: '31–33', cpu: 26, cpuLabel: '~26' },
-    { en: 'Generation, editing code', pt: 'Geração, editando código', npu: 39.3, cpu: 26, cpuLabel: '~26' },
-    { en: 'Generation, copying code', pt: 'Geração, copiando código', npu: 53.8, cpu: 26, cpuLabel: '~26' },
+    { name: 'Prompt processing', npu: 141, cpu: 86.5, cpuLabel: '80–93' },
+    { name: 'Generation, new text', npu: 32, npuLabel: '31–33', cpu: 26, cpuLabel: '~26' },
+    { name: 'Generation, editing code', npu: 39.3, cpu: 26, cpuLabel: '~26' },
+    { name: 'Generation, copying code', npu: 53.8, cpu: 26, cpuLabel: '~26' },
   ];
   const series = [
     { key: 'npu', name: 'squeezeflow (NPU + CPU)', color: 'var(--series-npu)' },
     { key: 'cpu', name: 'llama.cpp (CPU)', color: 'var(--series-cpu)' },
   ];
-  const fmt = (r, s) => r[s.key + 'Label'] || String(r[s.key]).replace('.', root.lang === 'pt-BR' ? ',' : '.');
+  const fmt = (r, s) => r[s.key + 'Label'] || String(r[s.key]);
 
   const wrap = document.getElementById('chart'), tip = document.getElementById('tip');
   const NS = 'http://www.w3.org/2000/svg';
@@ -210,7 +178,6 @@
   };
 
   function draw() {
-    const lang = root.lang === 'pt-BR' ? 'pt' : 'en';
     wrap.querySelector('svg')?.remove();
     const W = wrap.clientWidth || 800, narrow = W < 560;
     const labelW = narrow ? 0 : 190, padR = narrow ? 48 : 56, bar = 14, gap = 2, groupGap = narrow ? 34 : 18;
@@ -219,7 +186,7 @@
     const max = 150, x0 = labelW, x1 = W - padR;
     const sx = v => x0 + (v / max) * (x1 - x0);
     const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img',
-      'aria-label': lang === 'pt' ? 'Tokens por segundo, squeezeflow contra llama.cpp' : 'Tokens per second, squeezeflow versus llama.cpp' });
+      'aria-label': 'Tokens per second, squeezeflow versus llama.cpp' });
     // Recessive grid
     for (let v = 0; v <= max; v += 50) {
       el('line', { x1: sx(v), x2: sx(v), y1: top - 2, y2: H - 20, stroke: 'var(--grid)', 'stroke-width': 1 }, svg);
@@ -228,7 +195,7 @@
     rows.forEach((r, i) => {
       const gy = top + i * (groupH + groupGap) + (narrow ? 18 : 0);
       const cat = el('text', narrow ? { x: x0, y: gy - 6, class: 'cat' } : { x: 0, y: gy + groupH / 2 + 4, class: 'cat' }, svg);
-      cat.textContent = r[lang];
+      cat.textContent = r.name;
       series.forEach((s, j) => {
         const y = gy + j * (bar + gap), w = Math.max(1, sx(r[s.key]) - x0);
         // Bar with a 4px rounded data end, square at the baseline.
@@ -239,7 +206,7 @@
         // Hit target larger than the mark.
         const hit = el('rect', { x: x0, y: y - 1, width: x1 - x0 + padR, height: bar + 2, fill: 'transparent' }, svg);
         const show = (ev) => {
-          tip.textContent = `${r[lang]} · ${s.name}: ${fmt(r, s)} tok/s`;
+          tip.textContent = `${r.name} · ${s.name}: ${fmt(r, s)} tok/s`;
           tip.style.opacity = 1;
           const b = wrap.getBoundingClientRect();
           let left = ev.clientX - b.left + 12;
@@ -253,14 +220,13 @@
     });
     wrap.appendChild(svg);
 
-    const head = lang === 'pt' ? ['', 'squeezeflow (NPU + CPU)', 'llama.cpp (CPU)'] : ['', 'squeezeflow (NPU + CPU)', 'llama.cpp (CPU)'];
+    const head = ['', 'squeezeflow (NPU + CPU)', 'llama.cpp (CPU)'];
     document.getElementById('table').innerHTML =
       '<tr>' + head.map(h => `<th>${h}</th>`).join('') + '</tr>' +
-      rows.map(r => `<tr><td>${r[lang]}</td><td>${fmt(r, series[0])} tok/s</td><td>${fmt(r, series[1])} tok/s</td></tr>`).join('');
+      rows.map(r => `<tr><td>${r.name}</td><td>${fmt(r, series[0])} tok/s</td><td>${fmt(r, series[1])} tok/s</td></tr>`).join('');
   }
 
-  const pref = (navigator.language || '').toLowerCase().startsWith('pt') ? 'pt-BR' : 'en';
-  setLang(pref);
+  draw();
   let t; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(draw, 100); });
   addEventListener('load', draw);
 })();

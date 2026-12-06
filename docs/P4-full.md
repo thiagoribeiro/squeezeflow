@@ -1,114 +1,114 @@
-# P4 — primeira rota de modelo GGUF completo
+# P4 — First whole-GGUF-model route
 
-O próximo teste passa a usar todos os pesos do modelo de texto Gemma E2B
-do GGUF fixado, incluindo as projeções, o caminho por camada e a head.
-A extensão passou no smoke test nativo de texto: duas requisições com
-quatro tokens cada e oito travessias completas das 35 camadas. Qualidade
-de respostas úteis e velocidade prática ainda estão pendentes.
+The next test uses all the weights of the Gemma E2B text model from the pinned
+GGUF, including the projections, the per-layer path and the head. The
+extension passed the native text smoke test: two requests with four tokens each
+and eight complete traversals of the 35 layers. Quality of useful answers and
+practical speed are still pending.
 
 ```bash
 bash scripts/start-p4-full.sh
 ```
 
-O comando não baixa modelos nem recompila a toolchain. Primeiro verifica
-hashes da biblioteca, fontes, assets e GGUF; depois inicia seu próprio
-servidor, executa duas requisições curtas e encerra esse servidor. O teste
-tem warmup e uma requisição medida de até quatro tokens cada. Para pedir
-mais texto depois, existe `--tokens 16`.
+The command does not download models nor rebuild the toolchain. It first checks
+the hashes of the library, sources, assets and GGUF; then it starts its own
+server, runs two short requests and shuts that server down. The test has a
+warmup and one measured request of up to four tokens each. To ask for more text
+later, there is `--tokens 16`.
 
-## Implementação
+## Implementation
 
-- O mmap compartilhado preserva IQ2_XXS, Q2_K, Q4_K, Q5_K, BF16 e F32.
-  Os embeddings continuam usando a integração Q5_K já aprovada.
-- Um único decoder NPU processa os quatro formatos quantizados de matrizes,
-  em batches de 4.096 blocos e oito cores. A referência host foi comparada
-  com as funções originais GGML e amostras dos 317 tensores quantizados.
-- Uma matriz por vez é descompactada na NPU e organizada no layout BF16
-  que o GEMM já fornecido pelo SDK consome. O workspace de pesos tem 36 MiB;
-  ativações, saída e transporte somam aproximadamente outros 26,7 MiB.
-  Isso é uma expansão temporária por projeção, não fusão local completa.
-- As antigas alocações persistentes de projeções Q4NX, PLI e head são
-  substituídas por placeholders pequenos, sem valores de pesos Q4NX.
-  As cinco expansões antigas de prefill também deixam de reservar suas
-  matrizes completas. O novo caminho usa o workspace compartilhado.
-- A head lê a tabela Q5_K em tiles de 8.192 linhas. Não expande a matriz
-  inteira do vocabulário. A escala dos embeddings não é aplicada na head.
-- Atenção, máscaras causais, RoPE, KV cache, residual e normalizações
-  reaproveitam o prefill do SDK. A primeira implementação de decode usa
-  esse mesmo caminho com uma entrada de um token. Pode ser lenta; otimizar
-  o decode fica depois da validação funcional.
+- The shared mmap preserves IQ2_XXS, Q2_K, Q4_K, Q5_K, BF16 and F32. The
+  embeddings keep using the already-approved Q5_K integration.
+- A single NPU decoder handles the four quantized matrix formats, in batches of
+  4,096 blocks on eight cores. The host reference was compared with GGML's
+  original functions and samples of the 317 quantized tensors.
+- One matrix at a time is unpacked on the NPU and arranged in the BF16 layout
+  that the SDK's existing GEMM consumes. The weight workspace is 36 MiB;
+  activations, output and transport add roughly another 26.7 MiB. This is a
+  temporary expansion per projection, not full local fusion.
+- The old persistent allocations of Q4NX projections, PLI and head are
+  replaced by small placeholders, with no Q4NX weight values. The five old
+  prefill expansions also stop reserving their full matrices. The new path uses
+  the shared workspace.
+- The head reads the Q5_K table in tiles of 8,192 rows. It does not expand the
+  whole vocabulary matrix. The embedding scale is not applied in the head.
+- Attention, causal masks, RoPE, KV cache, residual and normalizations reuse
+  the SDK's prefill. The first decode implementation uses that same path with a
+  one-token input. It may be slow; optimizing decode comes after functional
+  validation.
 
-Os dados de normas e escala das camadas também vêm do GGUF. O frontend
-ainda usa o catálogo/config e abre o header Q4NX existente por exigência
-da API do SDK. O método que carregava valores Q4NX foi substituído; ele
-carrega as normas GGUF e inicializa o novo caminho. Essa dependência de
-catálogo/header é uma limitação de empacotamento a remover posteriormente.
-Esta versão experimental aceita texto; imagens e áudio são rejeitados.
+The norm and layer-scale data also come from the GGUF. The frontend still uses
+the catalog/config and opens the existing Q4NX header because the SDK API
+requires it. The method that loaded Q4NX values was replaced; it loads the GGUF
+norms and initializes the new path. This catalog/header dependency is a
+packaging limitation to remove later. This experimental version accepts text;
+images and audio are rejected.
 
-## Validação automática dentro do teste
+## Automatic validation inside the test
 
-Antes de gerar texto, o motor executa na NPU o decoder sobre um batch com
-amostras dos quatro formatos e compara os bits BF16 com a referência.
-Em seguida, executa onze multiplicações com entradas de base nos tamanhos
-reais das projeções, conferindo IQ2, Q2_K, Q4_K, Q5_K e BF16 contra GGML.
-Essas entradas selecionam duas colunas diferentes das matrizes, verificando
-o layout do GEMM e a passagem entre blocos K256. Valores BF16 não nulos
-devem coincidir bit a bit; os dois sinais de zero são equivalentes na soma.
+Before generating text, the engine runs the decoder on the NPU over a batch with
+samples of the four formats and compares the BF16 bits with the reference. It
+then runs eleven multiplications with basis inputs at the real projection
+sizes, checking IQ2, Q2_K, Q4_K, Q5_K and BF16 against GGML. Those inputs select
+two different columns of the matrices, checking the GEMM layout and the
+crossing between K256 blocks. Non-zero BF16 values must match bit for bit; the
+two signs of zero are equivalent in the sum.
 
-Na primeira execução nativa (`run-20261205T185305.423141Z`), o decoder
-completo passou e a primeira multiplicação IQ2 falhou. O resultado original
-permanece reprovado. A revisão seguinte seleciona o GEMM BF16 de maior
-precisão do SDK e usa os tamanhos reais das matrizes, em vez de N64. A
-organização dos pesos foi conferida byte a byte contra todo o tensor
-BF16 `model.per_layer_model_proj.weight_prefill` do checkpoint SDK.
-Isso ainda não confirma a causa da divergência anterior: a saída daquele
-teste não foi capturada. A revisão passou na NPU na execução abaixo.
+In the first native run (`run-20261205T185305.423141Z`), the full decoder
+passed and the first IQ2 multiplication failed. The original result stays
+failed. The following revision selects the SDK's highest-precision BF16 GEMM
+and uses the real matrix sizes instead of N64. The weight arrangement was
+checked byte by byte against the whole BF16 tensor
+`model.per_layer_model_proj.weight_prefill` of the SDK checkpoint. That still
+does not confirm the cause of the earlier divergence: that test's output was
+not captured. The revision passed on the NPU in the run below.
 
-Se houver nova divergência, o motor grava entrada, pesos, saída esperada,
-saída calculada e primeiro índice diferente em `run-*/diagnostic/`. O
-teste mantém a exigência de correção antes de tentar a geração.
+If a new divergence appears, the engine writes the input, weights, expected
+output, computed output and first differing index to `run-*/diagnostic/`. The
+test keeps requiring correctness before attempting generation.
 
-O coletor exige a biblioteca correta mapeada, os dois self-tests aprovados,
-travessias completas das 35 camadas para cada logit gerado e uso do caminho
-de um token após prefill. Registra saída, logprobs, RSS/PSS/swap e progresso
-por camada. A aceitação desse smoke test não aprova qualidade ou velocidade.
+The collector requires the correct library mapped, both self-tests passing,
+complete traversals of the 35 layers for each generated logit and use of the
+one-token path after prefill. It records output, logprobs, RSS/PSS/swap and
+per-layer progress. Passing this smoke test does not approve quality or speed.
 
-Assets, fontes copiadas e biblioteca ficam em `artifacts/p4/full-model/`.
-O build e o teste preservam os bundles anteriores, inclusive o experimento
-de embeddings que demonstrou a redução de RAM. A evidência de execução
-ficará em `artifacts/p4/full-model/run-*/result.json`.
+Assets, copied sources and the library live in `artifacts/p4/full-model/`.
+The build and the test preserve the previous bundles, including the embeddings
+experiment that demonstrated the RAM reduction. Run evidence goes in
+`artifacts/p4/full-model/run-*/result.json`.
 
-Para recompilar a extensão a partir do GGUF local verificado:
+To rebuild the extension from the verified local GGUF:
 
 ```bash
 .venv/bin/python scripts/build-p4-full.py
 ```
 
-## Resultado nativo de 05/12
+## Native result of 2026-12-05
 
-Execução: `artifacts/p4/full-model/run-20261205T190753.621602Z/result.json`.
-Decisão: `artifacts/p4/full-model/decision.json`.
+Run: `artifacts/p4/full-model/run-20261205T190753.621602Z/result.json`.
+Decision: `artifacts/p4/full-model/decision.json`.
 
-Passaram o decoder misto, as onze multiplicações de base nos tamanhos
-reais e oito travessias das 35 camadas. Foram 2.475 chamadas de projeção
-NPU e 17.840 batches de descompactação, incluindo os self-tests. Biblioteca,
-assets, fontes e artefatos anteriores foram conferidos pelos hashes.
+The mixed decoder, the eleven basis multiplications at real sizes and eight
+traversals of the 35 layers passed. There were 2,475 NPU projection calls and
+17,840 unpacking batches, including the self-tests. Library, assets, sources and
+previous artifacts were checked by hash.
 
-| Medição deste smoke test | Resultado |
+| Measurement of this smoke test | Result |
 | --- | ---: |
-| Tokens gerados | 8, quatro por requisição |
-| Pico de PSS amostrado | 1.556.345 KiB, 1,48 GiB |
-| Pico de swap do processo | 0 |
-| TTFT da requisição medida | 13,21 s |
-| Decode reportado pelo FLM | 0,101 tok/s |
+| Tokens generated | 8, four per request |
+| Sampled peak PSS | 1,556,345 KiB, 1.48 GiB |
+| Peak process swap | 0 |
+| TTFT of the measured request | 13.21 s |
+| Decode reported by FLM | 0.101 tok/s |
 
-As duas saídas contêm apenas a abertura de um bloco Python e `def`.
-Isso prova execução completa de prefill/decode, mas ainda não uma resposta
-correta ou útil. A RAM foi medida numa geração curta com amostragem de
-um segundo; não foi feita uma comparação pareada do GGUF completo com o
-baseline anterior, cujo prompt e comprimento de geração eram diferentes.
+Both outputs contain only the opening of a Python block and `def`. This proves
+complete prefill/decode execution, but not yet a correct or useful answer. RAM
+was measured on a short generation with one-second sampling; no paired
+comparison of the whole GGUF against the earlier baseline was made, whose
+prompt and generation length were different.
 
-O primeiro caminho funcional foi aprovado nesse escopo. Ele ainda repete
-descompactação e GEMMs com padding de 512 linhas para gerar um token.
-O próximo trabalho é trocar esse decode por consumidores GEMV dos mesmos
-pesos compactos e validar uma resposta curta completa contra o mesmo GGUF.
+The first functional path was approved within this scope. It still repeats
+unpacking and GEMMs padded to 512 rows to generate one token. The next work is
+to replace this decode with GEMV consumers of the same compact weights and
+validate a complete short answer against the same GGUF.

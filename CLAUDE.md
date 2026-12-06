@@ -8,7 +8,7 @@ An experiment to run GGUF IQ2/IQ3-quantized LLMs inside **FastFlowLM** on an AMD
 
 User priority: first a functional integration that preserves compressed weights and demonstrates RAM savings during inference; performance later (20 tok/s is a future goal, not a gate).
 
-All docs and the README are in **Portuguese**; keep new docs in Portuguese. `docs/ESTADO-ATUAL-2026-12-05.md` is the consolidated current state, findings and next steps — read it before resuming work. `docs/PLAN.md` has the phase plan and gates.
+Everything in the repository is in **English**: README, docs, the site (`site/`), comments and commit messages (the user chats in Portuguese; replies to them stay in Portuguese). `docs/STATE-2026-12-05.md` is the consolidated current state, findings and next steps — read it before resuming work. `docs/PLAN.md` has the phase plan and gates.
 
 ## Phases and naming
 
@@ -18,7 +18,7 @@ Work is organized in phases P0 → P1 → P2 → P3 (+ sub-steps) → P3.5 → P
 - `docs/PN.md` (contract/plan) and `docs/PN-results.md` (outcome/decision).
 - Evidence goes to `artifacts/pN/.../run-<UTC timestamp>/result.json`, consolidated into `*decision.json` files.
 
-Active work (P4 full model): `scripts/start-p4-full.sh`, `scripts/build-p4-full.py`, `scripts/p4_full_run.py`, `tests/test_p4_full.py`. Next steps, with acceptance criteria, are in `docs/PROXIMOS-PASSOS.md` (P4.0 profiling first, then a GEMV single-token decode path consuming all GGUF formats (IQ2_XXS, Q2_K, Q4_K, Q5_K); the existing IQ2-only GEMV is in `src/iq2/gemv_operator.py` / `gemv_tile.cc`). Preserve the approved bundle at `artifacts/p4/full-model/bundle/` as a control — don't overwrite it when changing code.
+Active work (P4 full model): `scripts/start-p4-full.sh`, `scripts/build-p4-full.py`, `scripts/p4_full_run.py`, `tests/test_p4_full.py`. Next steps, with acceptance criteria, are in `docs/NEXT-STEPS.md` (P4.0 profiling first, then a GEMV single-token decode path consuming all GGUF formats (IQ2_XXS, Q2_K, Q4_K, Q5_K); the existing IQ2-only GEMV is in `src/iq2/gemv_operator.py` / `gemv_tile.cc`). Preserve the approved bundle at `artifacts/p4/full-model/bundle/` as a control — don't overwrite it when changing code.
 
 P4.1 is integrated (see `docs/P4.1-results.md`):
 - Build and run: `scripts/build-p41-gemv.py` → `artifacts/p4/gemv-decode/engine/`, then `scripts/p41_run.py [--tokens N] [--prompt TEXT]`.
@@ -34,7 +34,7 @@ P7 (current fastest route, see `docs/P7.md` / `docs/P7-results.md`): decode thro
 - Build/run: `scripts/build-p7-engine.py` → `artifacts/p7/engine-compact/` + `artifacts/p7/weights-compact/blk.NN.iq2p`; `bash scripts/start-p7.sh [--tokens N] [--prompt TEXT]`. Engine: `src/flm_iq2/engine.py` + `src/compat/p7_overrides.hpp` (prompt tokens go one at a time through the same layers; Q5_K head on CPU via AVX-512 BF16). P7 v1 (5120-byte blocks) is preserved in `artifacts/p7/engine`; current sources only build P7.1.
 - Kernel: `src/flm_iq2/iq2p.h` (+ `decode_proj_main.cc`, `decode_bf16_proj_helper.cc`); Python model of its exact arithmetic: `src/flm_iq2/pack.py`; compact block layout: `src/flm_iq2/compact.py`; in-process patch of iron's layer design (3584-byte objects, k|v two objects per block): `src/flm_iq2/compact_layer.py` (call `apply()` before building a `DecodeLayer`).
 - The IRON object cache keys kernels by source path + flags, not content: always go through `src/flm_iq2/overlay.py` (content-addressed `artifacts/p7/aie_kernels-<digest>`) and set `NPU_CACHE_HOME=overlay.cache_home()` **before importing `aie`** (importing `flm_iq2.pack` imports `aie`). Editing a kernel in place otherwise silently reuses a stale build.
-- P8 plan and P8.0 measurements: `docs/P8-PLANO.md`; `scripts/p8_measure.py energy|concurrency` (SoC power from amdgpu hwmon `PPT`, no root). CPU and NPU share a ~60–65 GB/s DRAM ceiling (a CPU read load slows the NPU layers ~24%), so splitting work between them adds no bandwidth; fewer bytes per token is the lever. Don't move the head to iron's `LMHead`: it narrows to bf16 and approximates tanh (lossy).
+- P8 plan and P8.0 measurements: `docs/P8-PLAN.md`; `scripts/p8_measure.py energy|concurrency` (SoC power from amdgpu hwmon `PPT`, no root). CPU and NPU share a ~60–65 GB/s DRAM ceiling (a CPU read load slows the NPU layers ~24%), so splitting work between them adds no bandwidth; fewer bytes per token is the lever. Don't move the head to iron's `LMHead`: it narrows to bf16 and approximates tanh (lossy).
 - Exactness limit: AIE2P fp32 MAC accumulation isn't RNE in ~3% of adds (`block_test.MacTest`); 2–6% of per-block fp32 accumulators differ from `pack.accumulate` (mostly 1 ulp). Layer outputs are checked against iron's numpy reference with `q4_matvec` swapped for the IQ2P model; divergences are recorded, not tolerated away.
 
 ## Commands

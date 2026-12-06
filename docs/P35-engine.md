@@ -1,361 +1,352 @@
-# P3.5 — ligar o array de decode ao motor
+# P3.5 — Wiring the decode array into the engine
 
-A camada SWA com Q IQ2 passou na NPU em 20 checagens nos contextos
-37/511/512/700. A próxima validação usa o motor real, inicialmente com
-todos os pesos Q4NX, para conferir os quatro tipos de camada e geradores
-antes de injetar IQ2 no modelo.
+The SWA layer with IQ2 Q passed on the NPU in 20 checks at contexts
+37/511/512/700. The next validation uses the real engine, initially with all
+weights Q4NX, to check the four layer types and generators before injecting IQ2
+into the model.
 
-## Executar
+## Running
 
 ```bash
 bash scripts/start-p35-engine.sh
 ```
 
-O comando confere/recompila o bundle e executa dois servidores sequenciais,
-ambos pertencentes ao coletor e encerrados ao terminar:
+The command checks/rebuilds the bundle and runs two sequential servers, both
+owned by the collector and shut down at the end:
 
-1. Baseline P0, dez requisições, warmup e repetição da primeira.
-2. Candidato com array misto de decode, mesmas requisições e pesos.
+1. P0 baseline, ten requests, warmup and a repeat of the first.
+2. Candidate with the mixed decode array, same requests and weights.
 
-É **Q4NX passthrough**: o candidato contém o decoder IQ2, mas os pesos
-do modelo ainda não têm quadros IQ2. O prefill continua P0 nos dois braços.
-O resultado esperado é `engine_decode_passthrough_pass` em
-`artifacts/p3/engine-bridge/run-*/result.json`. Não aprova decode IQ2.
+It is **Q4NX passthrough**: the candidate contains the IQ2 decoder, but the
+model's weights do not have IQ2 frames yet. Prefill stays P0 in both arms. The
+expected result is `engine_decode_passthrough_pass` in
+`artifacts/p3/engine-bridge/run-*/result.json`. It does not approve IQ2 decode.
 
-### Repetir o candidato após a correção do adaptador
+### Repeating the candidate after the adapter fix
 
-A tentativa `run-20261204T173512.429066Z` completou o baseline, mas o
-candidato falhou antes de capturar a primeira entrada de decode. O
-adaptador havia trocado SWA/global e seus tipos skip, e a captura exigia
-o código 1 para SWA, enquanto o enum real usa 0. As duas falhas foram
-corrigidas. A tentativa seguinte terminou a geração, mas reprovou a
-comparação numérica, como descrito abaixo.
-Diagnóstico: `artifacts/p3/engine-bridge/type-dispatch-fix.json`.
+Attempt `run-20261204T173512.429066Z` completed the baseline, but the candidate
+failed before capturing the first decode input. The adapter had swapped
+SWA/global and their skip types, and the capture required code 1 for SWA, while
+the real enum uses 0. Both failures were fixed. The following attempt finished
+generating but failed the numerical comparison, as described below. Diagnosis:
+`artifacts/p3/engine-bridge/type-dispatch-fix.json`.
 
-Não é necessário repetir o baseline aprovado:
+There is no need to repeat the approved baseline:
 
 ```bash
 bash scripts/start-p35-engine.sh --reuse-baseline \
   artifacts/p3/engine-bridge/run-20261204T173512.429066Z/baseline
 ```
 
-O coletor confere conclusão, versão, parâmetros, biblioteca e a repetição
-desse baseline antes de reutilizá-lo por link de leitura. Continua exigindo
-igualdade dos payloads e hashes dos pesos entre os dois braços. Não muda
-os critérios numéricos e não transforma tempos de sessões distintas em
-uma comparação válida de desempenho. Sem a opção, refaz ambos os braços.
+The collector checks completion, version, parameters, library and the repeat of
+that baseline before reusing it through a read-only link. It still requires
+equal payloads and weight hashes between the two arms. It does not change the
+numerical criteria and does not turn times from different sessions into a
+valid performance comparison. Without the option, it redoes both arms.
 
-### Candidato terminou; comparação numérica reprovada
+### Candidate finished; numerical comparison failed
 
-`run-20261204T202618.139763Z` concluiu warmup e dez requisições. Foram
-341 etapas de decode confirmadas pelo runlist e captura real da camada
-0 em contexto 83. Nos dez pares, texto, raciocínio e todos os 32 tokens
-coincidiram. Porém, só dois pares mantiveram todos os conjuntos top-5;
-a maior diferença de logprob selecionado foi 0,010400772 e das alternativas
-comuns foi 2,0. A repetição do baseline teve diferença zero nos dois
-indicadores. Isso reprova o critério original. A origem ainda não foi
-localizada; não se atribui a diferença automaticamente à quantização IQ2,
-pois os dois modelos continuam inteiramente Q4NX no decode.
+`run-20261204T202618.139763Z` completed warmup and ten requests. There were 341
+decode steps confirmed by the runlist and a real capture of layer 0 at context
+83. In all ten pairs, text, reasoning and all 32 tokens matched. However, only
+two pairs kept all top-5 sets; the largest difference in the selected logprob
+was 0.010400772 and in the common alternatives 2.0. The baseline repeat had zero
+difference on both indicators. This fails the original criterion. The source was
+not yet located; the difference is not automatically attributed to IQ2
+quantization, since both models are still entirely Q4NX in decode.
 
-O coletor agora salva os dez resultados numéricos e os índices reprovados
-mesmo quando lança erro, e registra despacho/captura antes da comparação.
-O relatório antigo não é reescrito. A análise adicional em
+The collector now saves the ten numerical results and the failing indices even
+when it raises an error, and records dispatch/capture before the comparison.
+The old report is not rewritten. The additional analysis in
 `artifacts/p3/engine-bridge/diagnosis-20261204T203338.837967Z/result.json`
-confirma conclusão e captura, sem aprovar o motor.
+confirms completion and capture, without approving the engine.
 
-O próximo comando evita repetir o modelo inteiro:
+The next command avoids repeating the whole model:
 
 ```bash
 bash scripts/start-p35-diagnose.sh \
   artifacts/p3/engine-bridge/run-20261204T202618.139763Z
 ```
 
-Ele reaplica os cinco buffers capturados à camada original do FastFlowLM,
-ao DecodeLayer padrão do IRON e ao array modificado. Cada implementação
-roda duas vezes, em processos independentes e com buffers novos. Todas
-usam contexto 83 e max_l 4096; o gerador original recebe L=84, como no
-motor, e os geradores IRON recebem context_len=83 e acrescentam um
-internamente. A referência CPU da camada foi calculada e é finita.
+It reapplies the five captured buffers to FastFlowLM's original layer, IRON's
+standard DecodeLayer and the modified array. Each implementation runs twice, in
+independent processes and with fresh buffers. All use context 83 and max_l
+4096; the original generator gets L=84, as in the engine, and the IRON
+generators get context_len=83 and add one internally. The layer's CPU reference
+was computed and is finite.
 
-As saídas completas x/KV são preservadas, comparadas em bits entre os
-três caminhos e contra os limites oficiais da camada, sem ampliar esses
-limites. Um erro numérico fica no relatório com as saídas para análise.
-Este replay investiga somente a primeira camada SWA; mesmo um resultado
-exato não aprova as demais camadas ou o motor completo. Nenhum peso IQ2
-é injetado por esse diagnóstico.
+The full x/KV outputs are kept, compared bit for bit across the three paths and
+against the layer's official limits, without widening those limits. A numerical
+error stays in the report with the outputs for analysis. This replay
+investigates only the first SWA layer; even an exact result does not approve
+the other layers or the full engine. No IQ2 weight is injected by this
+diagnosis.
 
-### Camada 0 exata; comparar a cadeia inteira
+### Layer 0 exact; compare the whole chain
 
-`diagnosis-20261204T203814.767079Z/result.json` confirmou os seis
-despachos. x inteiro (8.192 elementos) e KV inteiro (262.144 elementos)
-foram idênticos em bits entre original, IRON padrão e array misto, nas
-duas repetições. Também coincidiram em bits com a referência CPU. Foram
-alterados 1.536 elementos de x e 512 de KV em relação à entrada; não
-foi uma operação vazia. A aprovação é somente dessa camada/entrada.
+`diagnosis-20261204T203814.767079Z/result.json` confirmed the six dispatches.
+The whole x (8,192 elements) and the whole KV (262,144 elements) were
+bit-identical across original, standard IRON and the mixed array, in both
+repeats. They also matched the CPU reference bit for bit. 1,536 elements of x
+and 512 of KV changed relative to the input; it was not an empty operation. The
+approval covers only this layer/input.
 
-A primeira diferença numérica do warmup antigo aparece no token 8;
-no Trial 1 aparece dentro dos primeiros cinco tokens. O próximo teste
-investiga o Trial 1, após um warmup curto, e até quatro passos de decode:
+The first numerical difference of the old warmup appears at token 8; in Trial 1
+it appears within the first five tokens. The next test investigates Trial 1,
+after a short warmup, for up to four decode steps:
 
 ```bash
 bash scripts/start-p35-shadow.sh
 ```
 
-Ele cria um bundle separado em `artifacts/p3/engine-shadow/bundle/`,
-preservando as bibliotecas P0, prefill e candidato anterior. Cada passo
-clona x e os caches KV do modelo. Para cada camada, original/IRON/misto
-recebem cópias idênticas de x/KV e os pesos reais Q4NX; a saída original
-alimenta a próxima camada do diagnóstico. Caches compartilhados conservam
-os índices originais (SWA 13, global 14). São cobertos os quatro tipos,
-inclusive global e os dois skip. Os buffers reais de x/KV não são usados
-como saída desses despachos privados.
+It creates a separate bundle in `artifacts/p3/engine-shadow/bundle/`, keeping
+the P0, prefill and previous candidate libraries. Each step clones the model's
+x and KV caches. For each layer, original/IRON/mixed get identical copies of
+x/KV and the real Q4NX weights; the original output feeds the diagnosis's next
+layer. Shared caches keep the original indices (SWA 13, global 14). The four
+types are covered, including global and both skips. The real x/KV buffers are
+not used as the output of these private dispatches.
 
-Se uma camada diferir, salva a primeira entrada completa, os três pares
-de saídas x/KV, tipo, índice, cache, token e contexto. Se todas as camadas
-coincidirem, compara x e todos os caches privados finais com o runlist
-misto real depois do wait e antes do LM head. Assim distingue diferença
-de cálculo por camada de diferença da integração no runlist.
+If a layer differs, it saves the first complete input, the three pairs of x/KV
+outputs, type, index, cache, token and context. If all layers match, it compares
+x and all final private caches with the real mixed runlist after the wait and
+before the LM head. That separates a per-layer computation difference from a
+runlist integration difference.
 
-O servidor faz um warmup e uma requisição medida de cinco tokens, ambos
-com o prompt do coletor. A observação ignora o warmup; a captura inicial
-antiga, se presente, continua sendo do warmup. O coletor exige Trial 1,
-camadas/tipos/caches em ordem, três despachos concluídos por camada,
-comparações coerentes de bits e todos os caches na comparação final.
-Uma diferença é um resultado do diagnóstico, não aprovação do motor.
-Se não houver diferença, precisa completar os quatro passos. Isso ainda
-não cobre dez gerações longas nem autoriza IQ2 no decode.
+The server does one warmup and one measured five-token request, both with the
+collector's prompt. Observation ignores the warmup; the old initial capture, if
+present, is still from the warmup. The collector requires Trial 1,
+layers/types/caches in order, three completed dispatches per layer, consistent
+bit comparisons and all caches in the final comparison. A difference is a
+diagnosis result, not an engine approval. If there is no difference, it must
+complete the four steps. This still does not cover ten long generations nor
+authorize IQ2 in decode.
 
-A tentativa `engine-shadow/run-20261204T210707.991758Z` parou no parser
-antes de abrir o servidor: o coletor comum exigia dez iterações. Agora
-o chamador shadow solicita explicitamente `diagnostic_only=True` pela
-API Python, permitindo uma iteração com relatório marcado como diagnóstico
-e sem validade de comparação de desempenho. A CLI normal continua exigindo
-dez iterações; contexto mínimo, contagem positiva e critérios numéricos
-permanecem. O teste de regressão percorre a chamada real shadow → coletor
-→ parser até a verificação de dispositivo, com essa verificação simulada.
+Attempt `engine-shadow/run-20261204T210707.991758Z` stopped in the parser before
+opening the server: the common collector required ten iterations. Now the shadow
+caller explicitly requests `diagnostic_only=True` through the Python API,
+allowing one iteration with a report marked as diagnostic and without validity
+as a performance comparison. The normal CLI still requires ten iterations;
+minimum context, positive count and numerical criteria remain. The regression
+test walks the real shadow → collector → parser call up to the device check,
+with that check mocked.
 
-### Primeira diferença: camada 9/global no segundo passo
+### First difference: layer 9/global at the second step
 
-`engine-shadow/run-20261204T211421.908484Z/result.json` completou 135
-despachos privados. Todas as 35 camadas no contexto 83 foram exatas,
-assim como x e os quinze caches finais do runlist real. No contexto 84,
-as camadas 0–8 continuaram exatas. A camada 9/global foi a primeira
-divergente: IRON padrão e array misto coincidiram; ambos diferiram do
-original em 1.312 elementos de x e 240 do novo KV. Entradas e três
-pares de saídas ficaram em `shadow/first-layer-difference/`.
+`engine-shadow/run-20261204T211421.908484Z/result.json` completed 135 private
+dispatches. All 35 layers at context 83 were exact, as were x and the fifteen
+final caches of the real runlist. At context 84, layers 0–8 stayed exact. Layer
+9/global was the first to diverge: standard IRON and the mixed array matched
+each other; both differed from the original in 1,312 elements of x and 240 of
+the new KV. Inputs and the three pairs of outputs are in
+`shadow/first-layer-difference/`.
 
-A referência CPU recalculada coincidiu em bits com o original. IRON e
-misto tiveram L2 relativo de x 0,012732746, acima do limite oficial 0,01;
-K 0,001110183 e V 0,001896799 ficaram abaixo de 0,002. Nenhum limite mudou.
+The recomputed CPU reference matched the original bit for bit. IRON and mixed
+had a relative x L2 of 0.012732746, above the official 0.01 limit; K 0.001110183
+and V 0.001896799 stayed below 0.002. No limit was changed.
 
-Uma análise contrafactual CPU altera somente o elemento 712 da primeira
-normalização de 0,173828125 para 0,1748046875 (bits 15922 → 15923).
-Essa única alteração reproduz exatamente todo x e KV registrados pelo
-IRON/misto. Os candidatos vieram de pequenas perturbações do fator RMS,
-sem índice fixo na implementação. Isso não mede o intermediário real da
-NPU nem prova ainda qual operação arredondou diferente. A análise usa
-cópias privadas das funções CPU; a referência, os pesos e os inputs
-enviados à NPU não recebem essa alteração.
+A counterfactual CPU analysis changes only element 712 of the first
+normalization from 0.173828125 to 0.1748046875 (bits 15922 → 15923). That
+single change reproduces exactly all the x and KV recorded by IRON/mixed. The
+candidates came from small perturbations of the RMS factor, without a fixed
+index in the implementation. This does not measure the NPU's real intermediate
+nor yet prove which operation rounded differently. The analysis uses private
+copies of the CPU functions; the reference, the weights and the inputs sent to
+the NPU do not get this change.
 
-O próximo comando é:
+The next command is:
 
 ```bash
 bash scripts/start-p35-rms.sh \
   artifacts/p3/engine-shadow/run-20261204T211421.908484Z
 ```
 
-Ele mede a primeira normalização em dois operadores isolados e reaplica
-a camada capturada com IRON padrão, array misto atual e uma variante
-experimental. A variante muda a expressão de multiplicação ponderada
-de RMS no kernel residual; conserva RMS scale, ABI e fluxo da camada.
-Ela não substitui o operador aceito nem os bundles do motor. O header
-instalado é conferido por hash e permanece intacto.
+It measures the first normalization in two isolated operators and reapplies the
+captured layer with standard IRON, the current mixed array and an experimental
+variant. The variant changes the RMS weighted-multiplication expression in the
+residual kernel; it keeps the RMS scale, ABI and layer flow. It does not replace
+the accepted operator nor the engine bundles. The installed header is checked by
+hash and stays intact.
 
-São duas execuções por operador, dez despachos. As saídas BF16 e o fator
-RMS em fp32 são preservados, assim como x/KV completos da camada. O
-replay também confere se os controles reproduzem o resultado registrado
-dentro do motor. A captura tem x físico maior que o operador: só permite
-remover padding verificado como zero; valida shapes/padding durante a
-preparação, antes de despachar. A referência CPU original e os bits do
-original continuam sendo o alvo. Cinco operadores compilaram em
-`artifacts/p3/rms-boundary/run-20261204T212840.740230Z`; os 121 testes
-host passaram. A hipótese experimental ainda precisa ser testada na NPU.
+There are two runs per operator, ten dispatches. The BF16 outputs and the fp32
+RMS factor are kept, as are the layer's complete x/KV. The replay also checks
+whether the controls reproduce the result recorded inside the engine. The
+capture has a physical x larger than the operator: it only allows removing
+padding verified as zero; it validates shapes/padding during preparation,
+before dispatching. The original CPU reference and the original's bits remain
+the target. Five operators compiled in
+`artifacts/p3/rms-boundary/run-20261204T212840.740230Z`; the 121 host tests
+passed. The experimental hypothesis still had to be tested on the NPU.
 
-### RMS corrigido na NPU; validar o motor completo
+### RMS fixed on the NPU; validate the full engine
 
-`artifacts/p3/rms-boundary/run-20261204T220623.601887Z/result.json`
-completou os dez despachos. A medição SDK mostrou exatamente um
-intermediário divergente, índice 712: bits 15923 contra 15922 da CPU.
-A expressão corrigida eliminou essa diferença nos dois testes. O fator
-RMS fp32 foi idêntico nas duas implementações (bits 1058536602).
-O replay da camada completa corrigida deu x/KV idênticos em bits à
-CPU e ao original nas duas repetições. Os controles SDK/misto reproduziram
-as diferenças anteriores de 1.312 elementos x e 240 KV, com erro x acima
-do limite oficial. As saídas foram relidas e comparadas independentemente;
-consolidação em `artifacts/p3/rms-boundary/decision.json`.
+`artifacts/p3/rms-boundary/run-20261204T220623.601887Z/result.json` completed
+the ten dispatches. The SDK measurement showed exactly one divergent
+intermediate, index 712: bits 15923 against the CPU's 15922. The fixed
+expression removed that difference in both tests. The fp32 RMS factor was
+identical in both implementations (bits 1058536602). The replay of the full
+fixed layer gave x/KV bit-identical to the CPU and to the original in both
+repeats. The SDK/mixed controls reproduced the earlier differences of 1,312 x
+elements and 240 KV, with x error above the official limit. The outputs were
+reread and compared independently; consolidation in
+`artifacts/p3/rms-boundary/decision.json`.
 
-O próximo comando é:
+The next command is:
 
 ```bash
 bash scripts/start-p35-rms-engine.sh
 ```
 
-Ele cria `artifacts/p3/engine-rms/bundle/` com os mesmos hooks e geradores
-do adaptador, usando `ExperimentalRMSLayer` para cada tipo. A compilação
-exige a validação nativa, hashes de suas fontes intactos e a mesma imagem
-validada na captura. P0, prefill, candidato antigo e bundle shadow são
-conferidos por hash e preservados. O SDK instalado não é alterado.
+It creates `artifacts/p3/engine-rms/bundle/` with the same hooks and generators
+as the adapter, using `ExperimentalRMSLayer` for each type. Compilation requires
+the native validation, intact hashes of its sources and the same image validated
+in the capture. P0, prefill, the old candidate and the shadow bundle are checked
+by hash and preserved. The installed SDK is not changed.
 
-O coletor recebe `--build-root artifacts/p3/engine-rms` e reaproveita
-o baseline em `engine-bridge/run-20261204T173512.429066Z/baseline`.
-Confere identidade dos pesos, payloads e biblioteca; faz warmup e dez
-requisições de 32 tokens, com contexto 2048 e as mesmas seed/temperatura.
-Texto, tokens e top-5 precisam coincidir, e logprobs não podem superar
-a variação observada na repetição do baseline (zero). O relatório salva
-a variante RMS e o snapshot do build selecionado. A reutilização do
-baseline serve à comparação numérica; tempos entre sessões continuam
-sem validade como comparação de desempenho. Os 123 testes host passaram.
+The collector gets `--build-root artifacts/p3/engine-rms` and reuses the
+baseline in `engine-bridge/run-20261204T173512.429066Z/baseline`. It checks the
+identity of weights, payloads and library; runs warmup and ten 32-token
+requests, with context 2048 and the same seed/temperature. Text, tokens and top
+5 must match, and logprobs cannot exceed the variation observed in the baseline
+repeat (zero). The report saves the RMS variant and the selected build's
+snapshot. Reusing the baseline serves the numerical comparison; times across
+sessions remain invalid as a performance comparison. The 123 host tests passed.
 
-Essa correção validada em uma camada ainda não aprova o motor completo,
-não injeta pesos IQ2 e não demonstra economia global de RAM.
+This fix, validated on one layer, does not yet approve the full engine, does not
+inject IQ2 weights and does not demonstrate global RAM savings.
 
-### Resultado do motor com RMS corrigido: melhor, ainda reprovado
+### Engine result with the RMS fix: better, still failing
 
-`engine-rms/run-20261204T221956.586173Z/result.json` confirmou 341
-etapas de decode e as dez gerações. Todos os 320 tokens medidos
-coincidiram. A maior diferença de logprob selecionado caiu de
-0,010400772 para 0,0003261566; oito pares tiveram esse logprob exato.
-Os conjuntos top-5 coincidiram em oito dos dez pares, contra dois na
-versão anterior. Apenas o Trial 5 passou integralmente. Diferenças
-nas probabilidades das alternativas ainda reprovam nove pares;
-o maior desvio entre alternativas comuns foi 1,625. Não se afrouxou
-o critério (a repetição do baseline continua com variação zero).
+`engine-rms/run-20261204T221956.586173Z/result.json` confirmed 341 decode steps
+and the ten generations. All 320 measured tokens matched. The largest selected
+logprob difference dropped from 0.010400772 to 0.0003261566; eight pairs had
+that logprob exact. The top-5 sets matched in eight of the ten pairs, against
+two in the previous version. Only Trial 5 passed entirely. Differences in the
+alternatives' probabilities still fail nine pairs; the largest deviation among
+common alternatives was 1.625. The criterion was not loosened (the baseline
+repeat still has zero variation).
 
-No Trial 6 a primeira diferença restante já aparece no token de índice
-4 (quinto token). O próximo teste usa esse caso curto:
+In Trial 6 the first remaining difference already appears at token index 4
+(the fifth token). The next test uses that short case:
 
 ```bash
 bash scripts/start-p35-rms-shadow.sh
 ```
 
-O bundle `engine-rms-shadow` usa a mesma imagem corrigida aprovada no
-replay de RMS. Faz warmup e seis requisições de cinco tokens, observando
-somente os quatro passos de decode da sexta requisição medida. Cada
-camada recebe cópias privadas idênticas, comparando original FastFlowLM
-e candidato com RMS corrigido. O IRON padrão, cujo erro já foi medido,
-não é um alvo de igualdade nessa variante; seu resultado anterior fica
-preservado. A igualdade exigida com o original continua sendo em bits.
+The `engine-rms-shadow` bundle uses the same fixed image approved in the RMS
+replay. It runs a warmup and six five-token requests, observing only the four
+decode steps of the sixth measured request. Each layer gets identical private
+copies, comparing the original FastFlowLM with the RMS-fixed candidate. Standard
+IRON, whose error was already measured, is not an equality target in this
+variant; its earlier result stays preserved. The required equality with the
+original is still bitwise.
 
-Se houver diferença, salva entrada e saídas original/corrigida da
-primeira camada que divergir. Se todas as camadas coincidirem, compara
-x e todos os caches com o runlist real. O relatório grava trial, limite
-de passos, variante RMS, conjunto de implementações e contagens; o
-coletor valida esses dados contra o build solicitado. O modo antigo
-de três implementações continua disponível. Os 125 testes host passaram.
-Compilação pronta; execução nativa desse diagnóstico pendente.
+If there is a difference, it saves the input and the original/fixed outputs of
+the first diverging layer. If all layers match, it compares x and all caches
+with the real runlist. The report records trial, step limit, RMS variant, set of
+implementations and counts; the collector validates them against the requested
+build. The old three-implementation mode stays available. The 125 host tests
+passed. Compilation ready; native run of this diagnosis pending.
 
-### Último diagnóstico e mudança de prioridade para o loader
+### Last diagnosis and the shift in priority to the loader
 
-`engine-rms-shadow/run-20261204T224256.305690Z` completou 214 despachos.
-Os três primeiros passos e seus runlists foram exatos. No quarto passo,
-contexto 86, a camada 1/SWA diferiu em 955 elementos de x; KV continuou
-exato. Ao recalcular a CPU, o candidato corrigido coincide em bits;
-o original tem L2 relativo de x 0,002122743, dentro do limite oficial
-0,01. Ambos passam esse teste de camada. Isso não aprova a comparação
-estrita do motor, cuja reprovação continua registrada.
+`engine-rms-shadow/run-20261204T224256.305690Z` completed 214 dispatches. The
+first three steps and their runlists were exact. At the fourth step, context 86,
+layer 1/SWA differed in 955 elements of x; KV stayed exact. Recomputing on the
+CPU, the fixed candidate matches bit for bit; the original has a relative x L2
+of 0.002122743, within the official 0.01 limit. Both pass this layer test. This
+does not approve the engine's strict comparison, whose failure stays recorded.
 
-Conforme a prioridade reafirmada pelo usuário, o trabalho principal segue
-para pesos compactos e economia real de memória na inferência (P4).
-A correção permanece necessária contra a referência GGML/dtype e os
-limites numéricos apropriados; igualdade de bits com outra implementação
-não é o único indicador. A camada capturada não demonstra qualidade de
-um modelo inteiro, execução IQ2 completa ou economia global de RAM.
-Velocidade será otimizada depois da primeira integração funcional.
+Following the reaffirmed priority, the main work moves to compact weights and
+real memory savings during inference (P4). Correctness remains necessary
+against the GGML/dtype reference and the appropriate numerical limits; bit
+equality with another implementation is not the only indicator. The captured
+layer does not demonstrate the quality of a whole model, full IQ2 execution or
+global RAM savings. Speed is optimized after the first functional integration.
 
-Somente compilação:
+Compilation only:
 
 ```bash
 .venv/bin/python scripts/build-p35-engine.py
 ```
 
-## Imagem, sequências e cópia do motor
+## Image, sequences and the engine copy
 
-Global/SWA/global-skip/SWA-skip compartilham o mesmo array misto, com
-geradores próprios de context_len/max_l. Imagem e geradores vêm dos
-mesmos operadores compilados. Todos os runs usam o contexto que o motor
-registra como `layer.xclbin`, sem misturar contextos no runlist.
+Global/SWA/global-skip/SWA-skip share the same mixed array, with their own
+context_len/max_l generators. Image and generators come from the same compiled
+operators. All runs use the context the engine registers as `layer.xclbin`,
+without mixing contexts in the runlist.
 
-O enum do motor é uma máscara: SWA=0, global=1, SWA-skip=2,
-global-skip=3. Ele não segue a ordem de iteração de LayerType no Python.
-O adaptador agora seleciona os geradores por nomes, com teste C++ usando
-o enum real do SDK e static_assert na compilação da extensão. Erros de
-criação de run, dispatch imediato e captura são registrados com o estágio
-e a mensagem antes de propagar o erro ao servidor.
+The engine's enum is a mask: SWA=0, global=1, SWA-skip=2, global-skip=3. It does
+not follow LayerType's iteration order in Python. The adapter now selects the
+generators by name, with a C++ test using the SDK's real enum and a
+static_assert when compiling the extension. Errors in run creation, immediate
+dispatch and capture are recorded with the stage and message before propagating
+the error to the server.
 
-Os hooks cobrem criação do runlist, dispatch imediato e prefill token
-a token. Este coletor exige o caminho runlist do host atual; os outros
-caminhos não são aprovados apenas porque compilaram. Os índices de KV
-compartilhado são os originais. O preload mantém a sequência vazia do SDK.
+The hooks cover runlist creation, immediate dispatch and token-by-token prefill.
+This collector requires the current host's runlist path; the other paths are
+not approved just because they compiled. The shared KV indices are the original
+ones. The preload keeps the SDK's empty sequence.
 
-O bundle fica em `artifacts/p3/engine-bridge/bundle/`. Biblioteca P0,
-imagem original de layer e biblioteca IQ2 de prefill são conferidas
-antes/depois e preservadas. O cache CMake é reutilizado. Um hook guardado
-pelo header normal ou de diagnóstico substitui apenas uma unidade de tradução pela cópia
-no projeto. Um teste reconfigura o mesmo cache com outro header para
-conferir que essa troca não vaza para builds P0.
+The bundle lives in `artifacts/p3/engine-bridge/bundle/`. The P0 library, the
+original layer image and the IQ2 prefill library are checked before/after and
+preserved. The CMake cache is reused. A hook guarded by the normal or diagnostic
+header replaces only one translation unit with the project's copy. A test
+reconfigures the same cache with another header to check that this swap does not
+leak into P0 builds.
 
-A cópia de `gemma4e_npu.cpp` tem só duas linhas adicionadas: observação
-após embedding e observação após o wait das camadas, antes do LM head.
-O original instalado mantém seu hash. Cálculo e ordem das operações não
-são modificados por essas duas linhas. A troca é exclusiva da extensão.
+The copy of `gemma4e_npu.cpp` has only two added lines: an observation after the
+embedding and an observation after the layers' wait, before the LM head. The
+installed original keeps its hash. These two lines do not change computation or
+operation order. The swap is exclusive to the extension.
 
-## Aceitação e captura
+## Acceptance and capture
 
-São exigidos dez pares com mesmos payloads, modelo, contexto, seed,
-temperatura, limite de saída e hashes de pesos. As bibliotecas corretas
-precisam estar mapeadas. Texto, tokens e conjuntos top-5 devem coincidir;
-as diferenças de logprobs não podem superar as observadas ao repetir a
-própria requisição no baseline. Não há tolerância nova para o candidato.
+Ten pairs are required with the same payloads, model, context, seed,
+temperature, output limit and weight hashes. The correct libraries must be
+mapped. Text, tokens and top-5 sets must match; logprob differences cannot
+exceed those observed when repeating the same request in the baseline. There is
+no new tolerance for the candidate.
 
-A observação pós-wait registra `DECODE_DONE` depois da conclusão das
-camadas, com contagem consecutiva, contexto e estado completed. O coletor
-confere essa contagem contra os tokens gerados. A geração deve terminar.
+The post-wait observation records `DECODE_DONE` after the layers complete, with
+a consecutive count, context and completed state. The collector checks that
+count against the generated tokens. Generation must finish.
 
-Na primeira chamada verdadeira de decode, depois do embedding do token,
-capturam-se x, proj/rms/rope_rms da camada 0 e seu KV antes das camadas.
-São dados reais do modelo/geração, não uma linha do prefill ou uma fixture
-sintética. O manifesto registra contexto, token, tamanhos e hashes. O x
-do motor tem 8.192 elementos por padding; os primeiros 4.608 são semânticos.
-Esse contrato tem teste de regressão, sem truncamento silencioso. O coletor
-exige também consulta CPU finita no layout capturado.
+On the first real decode call, after the token's embedding, x,
+proj/rms/rope_rms of layer 0 and its KV are captured before the layers. These
+are real model/generation data, not a prefill row or a synthetic fixture. The
+manifest records context, token, sizes and hashes. The engine's x has 8,192
+elements because of padding; the first 4,608 are semantic. This contract has a
+regression test, with no silent truncation. The collector also requires a finite
+CPU lookup in the captured layout.
 
-A captura é de entrada. Não se afirma capturar a saída interna da camada
-0 no motor. Esses dados serão usados para validar a ponte IQ2 com os
-demais pesos e ativações reais.
+The capture is of inputs. No claim is made of capturing layer 0's internal
+output in the engine. This data will be used to validate the IQ2 bridge with the
+other real weights and activations.
 
-## Situação e próxima etapa
+## Status and next step
 
-`artifacts/p3/engine-bridge/build.json` tem `extension_built` e
-`hardware_dispatch: false`. Os quatro tipos compartilham uma imagem e
-a biblioteca compilou com seus geradores. Os três artefatos protegidos
-mantiveram os hashes. Os 125 testes host passaram. O candidato corrigido
-terminou a geração e reprovou a comparação numérica. O diagnóstico triplo
-da camada 0 passou na NPU, exato inclusive contra CPU. A extensão separada
-por camada/runlist encontrou a primeira divergência na camada 9/global,
-segundo passo. A medição RMS confirmou o intermediário e a expressão
-corrigida passou na camada capturada, com x/KV exatos. O motor com essa
-correção terminou dez gerações com os mesmos tokens, mas ainda reprovou
-probabilidades/top-5. O diagnóstico do primeiro erro restante, com a
-imagem corrigida e alvo direto no original, está preparado.
+`artifacts/p3/engine-bridge/build.json` has `extension_built` and
+`hardware_dispatch: false`. The four types share one image and the library
+compiled with their generators. The three protected artifacts kept their hashes.
+The 125 host tests passed. The fixed candidate finished generating and failed
+the numerical comparison. The triple diagnosis of layer 0 passed on the NPU,
+exact even against the CPU. The separate per-layer/runlist extension found the
+first divergence at layer 9/global, second step. The RMS measurement confirmed
+the intermediate and the fixed expression passed on the captured layer, with
+exact x/KV. The engine with that fix finished ten generations with the same
+tokens, but still failed probabilities/top 5. The diagnosis of the first
+remaining error, with the fixed image and the original as a direct target, is
+prepared.
 
-Tempos/memória incluem a validação e a captura inicial; não demonstram
-ganho de produção. Os dois braços usam Q4NX. A camada IQ2 isolada aprovada
-permanece em `artifacts/p3/layer/layer-decision.json`.
+Times/memory include the validation and the initial capture; they do not
+demonstrate a production gain. Both arms use Q4NX. The approved isolated IQ2
+layer stays in `artifacts/p3/layer/layer-decision.json`.
 
-Depois da compatibilidade, a etapa IQ2 precisa preservar uma distinção:
-`proj_weights[0]` também alimenta o dequant do prefill Q4NX. Não marcar
-esses bytes em lugar, pois quebraria o prefill. Preparar uma cópia
-exclusiva para o decode da camada 0, marcar nela somente Q e passá-la
-àquele dispatch, mantendo o original para prefill. Essa cópia e os
-quadros antigos ainda não dão economia de RAM. Loader compacto e modelo
-IQ2 completo continuam no P4.
+After compatibility, the IQ2 step must keep one distinction: `proj_weights[0]`
+also feeds the Q4NX prefill dequant. Do not mark those bytes in place, because
+that would break prefill. Prepare an exclusive copy for layer 0's decode, mark
+only Q in it and pass it to that dispatch, keeping the original for prefill.
+That copy and the old frames do not yet save RAM. The compact loader and the
+whole IQ2 model remain in P4.

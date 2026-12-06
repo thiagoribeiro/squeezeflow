@@ -1,72 +1,72 @@
-# Resultado do P1 — IQ2_XXS no Krackan
+# P1 result — IQ2_XXS on Krackan
 
-Decisão: **GO condicional para otimização P2**. O decoder isolado funciona
-na NPU com saída exata nos casos conferidos. A versão escalar ainda precisa
-de otimização; estes dados não demonstram velocidade ou economia de RAM de
-um LLM completo.
+Decision: **conditional GO for P2 optimization**. The isolated decoder works on
+the NPU with exact output in the cases checked. The scalar version still needs
+optimizing; this data does not demonstrate speed or RAM savings for a whole
+LLM.
 
-## Evidências conferidas
+## Evidence checked
 
-- `artifacts/p1/npu-20261204T014247.587193Z/result.json`: `pass`, runtime
-  HRX, `hardware_dispatch: true`, `real_fixture_tested: true`. Todos os
-  12 casos passaram: seis conjuntos de dados, dois layouts cada. Houve
-  comparação exata de uint16 representando bits BF16 e dez chamadas
-  temporizadas por caso, com tempo reportado pela NPU.
-- `artifacts/p1/host-reference.json`: 20.709.376 pesos sintéticos e 1.024
-  reais aprovados. A função C original do GGML, com adaptador FP16 host,
-  confere com a referência NumPy e com o mesmo core C++ compilado no host.
-  O inverso do repacking recupera os bytes originais.
-- `artifacts/p1/real-fixture/provenance.json`: quatro blocos IQ2_XXS do
-  tensor `blk.0.attn_k.weight`, shape 1024 × 1024, Qwen3-0.6B. Commit
-  Hugging Face `92eb3efb58dec03a7e67bdc8720a1539b2594eb9`, offset absoluto
-  163.969.536. Foram transferidos 5.505.024 bytes (5,25 MiB) em ranges de
-  um arquivo de 280.496.640 bytes. Não houve download integral.
-- SHA-256 dos 264 bytes IQ2 extraídos, recalculado nesta conferência:
+- `artifacts/p1/npu-20261204T014247.587193Z/result.json`: `pass`, HRX runtime,
+  `hardware_dispatch: true`, `real_fixture_tested: true`. All 12 cases passed:
+  six data sets, two layouts each. Comparison was exact on uint16 holding BF16
+  bits, with ten timed calls per case and time reported by the NPU.
+- `artifacts/p1/host-reference.json`: 20,709,376 synthetic and 1,024 real
+  weights approved. GGML's original C function, with a host FP16 adapter,
+  matches the NumPy reference and the same C++ core compiled on the host. The
+  inverse repacking recovers the original bytes.
+- `artifacts/p1/real-fixture/provenance.json`: four IQ2_XXS blocks of the
+  tensor `blk.0.attn_k.weight`, shape 1024 × 1024, Qwen3-0.6B. Hugging Face
+  commit `92eb3efb58dec03a7e67bdc8720a1539b2594eb9`, absolute offset
+  163,969,536. 5,505,024 bytes (5.25 MiB) were transferred as ranges of a
+  280,496,640-byte file. There was no full download.
+- SHA-256 of the 264 extracted IQ2 bytes, recomputed in this check:
   `3b4900f1095587fa66fa3db494dc5fff71bffd08d24b4a9dfbeba0622994c2de`.
-  A conferência cobre a amostra; não verifica o hash do GGUF completo.
+  The check covers the sample; it does not verify the hash of the full GGUF.
 
-## Custo observado
+## Observed cost
 
-Tempos medianos em uma execução sequencial no host. Cada caso tem dez
-medições; não houve alternância dos layouts nem várias sessões de benchmark.
-O tempo calibrado do SDK usa submit até completion medido no host, menos
-a mediana de um dispatch vazio. Não é leitura de contador de ciclos on-chip.
+Median times from one sequential run on the host. Each case has ten
+measurements; layouts were not alternated and there were no multiple benchmark
+sessions. The SDK's calibrated time uses submit-to-completion measured on the
+host, minus the median of an empty dispatch. It is not an on-chip cycle
+counter reading.
 
-| Caso | Pesos | GGML66 | SoA74 | Taxa GGML / SoA |
+| Case | Weights | GGML66 | SoA74 | Rate GGML / SoA |
 | --- | ---: | ---: | ---: | ---: |
-| Tile real | 1.024 | 128,28 µs | 126,63 µs | 7,98 / 8,09 Mpesos/s |
-| Streaming sintético | 65.536 | 6,768 ms | 6,767 ms | 9,684 / 9,685 Mpesos/s |
-| Cobertura índices × sinais × subescalas | 4.194.304 | 424,739 ms | 424,439 ms | 9,875 / 9,882 Mpesos/s |
+| Real tile | 1,024 | 128.28 µs | 126.63 µs | 7.98 / 8.09 Mweights/s |
+| Synthetic streaming | 65,536 | 6.768 ms | 6.767 ms | 9.684 / 9.685 Mweights/s |
+| Coverage indices × signs × sub-scales | 4,194,304 | 424.739 ms | 424.439 ms | 9.875 / 9.882 Mweights/s |
 
-Mpesos/s foi calculado por `blocos × 256 / latência_em_µs`. O campo genérico
-`Throughput` do harness não deve ser interpretado como taxa de tokens nem
-como FLOPS de uma projeção. A latência inclui execução/transferências do
-operador isolado; não separa custo do lookup, aritmética e DMA.
+Mweights/s was computed as `blocks × 256 / latency_in_µs`. The harness's
+generic `Throughput` field must not be read as a token rate or as a
+projection's FLOPS. The latency includes the isolated operator's
+execution/transfers; it does not separate lookup, arithmetic and DMA costs.
 
-No maior caso, o SoA reduziu a mediana em 0,071%, usando 12,12% mais bytes
-comprimidos (74 em vez de 66 por bloco). A diferença não justifica escolher
-SoA como padrão com estes dados. Manter GGML66 como referência compacta e
-SoA como candidato experimental. A amostra real tem só um tile, portanto
-não fornece uma medida representativa de throughput de pesos reais.
+In the largest case, SoA reduced the median by 0.071%, using 12.12% more
+compressed bytes (74 instead of 66 per block). The difference does not justify
+choosing SoA as the default with this data. Keep GGML66 as the compact
+reference and SoA as an experimental candidate. The real sample has only one
+tile, so it does not give a representative throughput measure for real
+weights.
 
-O kernel usa um core e quatro blocos por tile. Os FIFOs em profundidade dois
-têm 4.624/4.688 bytes de payload, independentes do número total de blocos.
-As LUTs e reservas constam em P1.md e nos artefatos do compilador. O teste
-materializa toda a saída BF16 em um buffer externo: o maior caso escreve
-8 MiB expandidos. Isso atende à prova isolada, mas o objetivo de memória
-exige consumir e reutilizar tiles localmente.
+The kernel uses one core and four blocks per tile. The depth-two FIFOs have
+4,624/4,688 bytes of payload, independent of the total number of blocks. The
+LUTs and reservations are listed in P1.md and in the compiler artifacts. The
+test materializes the whole BF16 output in an external buffer: the largest case
+writes 8 MiB expanded. That is fine for the isolated proof, but the memory goal
+requires consuming and reusing tiles locally.
 
-## Condição para avançar
+## Condition to proceed
 
-O caminho IQ2_XXS → BF16 foi comprovado no hardware para os casos testados.
-A hipótese a testar agora é reduzir o custo escalar por peso, com operações
-vetoriais e lookup apropriado ao AIE2P. É preciso medir controles de DMA e
-repetir a comparação dos layouts na mesma carga antes de atribuir um ganho
-a qualquer componente.
+The IQ2_XXS → BF16 path was proven on hardware for the tested cases. The
+hypothesis to test now is reducing the scalar cost per weight, with vector
+operations and a lookup suited to AIE2P. DMA controls must be measured and the
+layout comparison repeated on the same load before attributing a gain to any
+component.
 
-O P2 precisa preservar os resultados exatos e demonstrar saída consumida
-localmente com buffer de tamanho fixo. Depois será possível integrar uma
-projeção, incluindo o contrato BFP16 do FastFlowLM. A API de loader IQ2, o
-decode fundido, memória total, qualidade e metas de tokens/s seguem abertos.
-O resultado escalar atual não aprova as metas de 35% de economia ou 70%
-do decode Q4NX.
+P2 must preserve the exact results and demonstrate locally consumed output with
+a fixed-size buffer. After that, a projection can be integrated, including
+FastFlowLM's BFP16 contract. The IQ2 loader API, fused decode, total memory,
+quality and tokens/s goals remain open. The current scalar result does not
+approve the goals of 35% savings or 70% of Q4NX decode.

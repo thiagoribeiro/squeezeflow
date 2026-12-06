@@ -1,226 +1,220 @@
-# P8 — Resultados: prefill híbrido exato
+# P8 — Results: exact hybrid prefill
 
-Data: 2026-12-06. Plano e medições do P8.0: [P8-PLANO.md](P8-PLANO.md).
+Date: 2026-12-06. Plan and P8.0 measurements: [P8-PLAN.md](P8-PLAN.md).
 
-## O que foi feito
+## What was done
 
-O prompt passava pelas 35 camadas fundidas **um token por vez** (P7.1,
-~43 tok/s). Agora ele passa em **blocos de 16 tokens**:
+The prompt used to go through the 35 fused layers **one token at a time** (P7.1,
+~43 tok/s). It now goes through in **chunks of 16 tokens**:
 
-- **NPU, as quatro projeções grandes de cada camada** (q, o, up_gate e down):
-  operador `PrefillProj` (`src/flm_iq2/prefill_proj.py` + `prefill_proj.cc` +
-  `iq2p_m.h`).
-  - 32 cores (8 colunas × 4). Cada bloco IQ2P é decodificado uma vez e
-    acumulado para 4 tokens por vez nos registradores.
-  - Os pesos são lidos **dos mesmos buffers da camada de decode**: nenhuma
-    cópia extra em RAM. O `x` original do FLM já mostra que um BO de um
-    xclbin pode ser usado no app de outro.
-  - Um único `prefill.xclbin` (o programa dos cores, `main.pdi`, é idêntico
-    nos 16 shapes). Há uma sequência de instruções por (tipo de camada,
-    projeção).
-- **CPU, todo o resto, em fp32 com valores bf16 nos mesmos pontos do
-  `reference.py` do iron**:
-  - normas, RoPE;
-  - K/V a partir do GGUF (Q2_K/Q4_K, dots AVX-512 do P6);
-  - atenção causal com softmax exato;
+- **NPU: the four large projections of each layer** (q, o, up_gate and down),
+  with the `PrefillProj` operator (`src/flm_iq2/prefill_proj.py` +
+  `prefill_proj.cc` + `iq2p_m.h`).
+  - 32 cores (8 columns × 4). Each IQ2P block is decoded once and accumulated
+    for 4 tokens at a time in registers.
+  - The weights are read **from the decode layer's own buffers**, so there is
+    no extra copy in RAM. FLM's original `x` buffer already shows that a BO from
+    one xclbin can be used by another xclbin's app.
+  - A single `prefill.xclbin`: the core program (`main.pdi`) is identical
+    across the 16 shapes. There is one instruction sequence per (layer type,
+    projection).
+- **CPU: everything else, in fp32, with bf16 values at the same points as
+  iron's `reference.py`**:
+  - norms and RoPE;
+  - K/V from the GGUF (Q2_K/Q4_K, P6's AVX-512 dot products);
+  - causal attention with an exact softmax;
   - GLU;
-  - entrada por camada (`pli_down` BF16 do blob; `inp_gate`/`proj` IQ2_XXS
-    do GGUF);
-  - escala da camada.
-- As linhas K/V do bloco são gravadas nos caches do engine, no layout da
-  camada de decode. O decode continua delas sem mudança.
-- `FLM_P8_PREFILL=0` volta ao caminho do P7.1 na mesma biblioteca.
-  `FLM_P8_DEBUG=1` imprime estatísticas por camada.
+  - the per-layer input (BF16 `pli_down` from the blob; IQ2_XXS
+    `inp_gate`/`proj` from the GGUF);
+  - the layer scale.
+- The chunk's K/V rows are written into the engine's caches, in the decode
+  layer's layout. Decode continues from them unchanged.
+- `FLM_P8_PREFILL=0` switches back to P7.1's path in the same library.
+  `FLM_P8_DEBUG=1` prints per-layer statistics.
 
-Build: `scripts/build-p8-engine.py` → `artifacts/p8/engine/`. Reaproveita o
-xclbin, as sequências e os blobs do P7.1 só para leitura.
-Execução: `bash scripts/start-p8.sh [--tokens N] [--prompt TEXTO] [--token-by-token]`.
+Build: `scripts/build-p8-engine.py` → `artifacts/p8/engine/`. It reuses P7.1's
+xclbin, sequences and blobs read-only.
+Run: `bash scripts/start-p8.sh [--tokens N] [--prompt TEXT] [--token-by-token]`.
 
-## Exatidão do kernel de M tokens
+## Exactness of the M-token kernel
 
-Verificação: `scripts/p8_prefill_check.py`, em blobs reais e 16 tokens
-aleatórios.
+Check: `scripts/p8_prefill_check.py`, on real blobs with 16 random tokens.
 
-- O mesmo operador compilado com `G=1` chama `iq2p::accumulate`, que é a
-  chamada da camada de decode, um token por vez.
-- Nos 6 casos o kernel de M tokens é **idêntico bit a bit** a ela: IQ2_XXS
-  e Q2_K; q, o, up_gate e down.
-- As diferenças contra o modelo numpy são exatamente as que o kernel de
-  decode já tem (arredondamento do MAC fp32, documentado no P7).
+- The same operator compiled with `G=1` calls `iq2p::accumulate`, the decode
+  layer's own call, one token at a time.
+- In all 6 cases the M-token kernel is **bit-identical** to it: IQ2_XXS and
+  Q2_K; q, o, up_gate and down.
+- The differences against the numpy model are exactly those the decode kernel
+  already has (fp32 MAC rounding, documented in P7).
 
-Evidência: `artifacts/p8/prefill-check/run-20261206T132851.698235Z/`.
+Evidence: `artifacts/p8/prefill-check/run-20261206T132851.698235Z/`.
 
-| Projeção (16 tokens) | Tempo NPU |
+| Projection (16 tokens) | NPU time |
 |---|---|
-| up_gate swa_skip (24576×1536) | 1,04 ms |
-| down Q2_K (1536×6144) | 0,94 ms |
-| q global (4096×1536) | 0,19 ms |
-| o (1536×2048) | 0,11 ms |
+| up_gate swa_skip (24576×1536) | 1.04 ms |
+| down Q2_K (1536×6144) | 0.94 ms |
+| q global (4096×1536) | 0.19 ms |
+| o (1536×2048) | 0.11 ms |
 
-## Medido no engine
+## Measured in the engine
 
-Prompt de 72 tokens e 48 tokens gerados, mesma biblioteca:
+A 72-token prompt and 48 generated tokens, same library:
 
-| | P8 híbrido | P7.1 (token a token) |
+| | P8 hybrid | P7.1 (token by token) |
 |---|---|---|
-| Prefill | **134,6 tok/s** (TTFT 0,54 s) | 43,3 tok/s (TTFT 1,67 s) |
-| Decode | 33,5 tok/s | 32,5 tok/s |
-| 48 tokens gerados | idênticos aos do P7.1 | — |
-| Logprob vs P7.1 | mediana 0,0045, máx. 0,26 | — |
+| Prefill | **134.6 tok/s** (TTFT 0.54 s) | 43.3 tok/s (TTFT 1.67 s) |
+| Decode | 33.5 tok/s | 32.5 tok/s |
+| 48 generated tokens | identical to P7.1's | — |
+| Logprob vs P7.1 | median 0.0045, max 0.26 | — |
 
-Divisão do prefill (72 tokens, 527 ms):
+Prefill breakdown (72 tokens, 527 ms):
 
-- NPU: 381 ms em 700 chamadas;
-- CPU: 138 ms, dos quais pli 78, K/V 26 e atenção 13.
+- NPU: 381 ms over 700 calls;
+- CPU: 138 ms, of which pli 78, K/V 26 and attention 13.
 
-A referência llama.cpp CPU faz prefill de ~80–93 tok/s.
+The llama.cpp CPU reference prefills at ~80–93 tok/s.
 
-Evidências: `artifacts/p8/engine/run-20261206T135001.258715Z` (híbrido) e
-`run-20261206T135044.051425Z` (token a token). No prompt curto do P4
-(46 tokens) o prefill fica em 137 tok/s
-(`run-20261206T134856.024972Z`).
+Evidence: `artifacts/p8/engine/run-20261206T135001.258715Z` (hybrid) and
+`run-20261206T135044.051425Z` (token by token). On P4's short prompt
+(46 tokens) prefill runs at 137 tok/s (`run-20261206T134856.024972Z`).
 
-## Precisão contra o llama.cpp (teacher forcing, mesmo GGUF)
+## Precision against llama.cpp (teacher forcing, same GGUF)
 
-| Execução | Concordância de argmax | Mediana \|Δ logprob\| |
+| Run | Argmax agreement | Median \|Δ logprob\| |
 |---|---|---|
-| P8 híbrido, trial 0 / 1 | 89,6% / 93,8% | 0,040 / 0,008 |
-| P7.1 token a token, trial 0 / 1 | 87,5% / 95,8% | 0,048 / 0,020 |
+| P8 hybrid, trial 0 / 1 | 89.6% / 93.8% | 0.040 / 0.008 |
+| P7.1 token by token, trial 0 / 1 | 87.5% / 95.8% | 0.048 / 0.020 |
 
-Nenhum token da NPU ficou fora do top-10 da referência. As divergências
-acontecem onde a margem da referência é pequena (0,06–1,9). O prefill
-híbrido não perde precisão em relação ao caminho token a token.
+No NPU token fell outside the reference's top 10. The divergences happen where
+the reference's margin is small (0.06–1.9). The hybrid prefill loses no
+precision compared with the token-by-token path.
 
-Evidência: `artifacts/p4/reference/run-20261206T161141.998905Z/result.json`.
+Evidence: `artifacts/p4/reference/run-20261206T161141.998905Z/result.json`.
 
-## Limites
+## Limits
 
-- As etapas da CPU usam fp32 e arredondamento bf16 para o par mais próximo.
-  A camada fundida usa as aproximações do AIE (rsqrt rápido, tabela de exp,
-  atenção em bfp16). Por isso o KV do prompt não é igual em bits ao do
-  caminho token a token; a diferença medida está nas tabelas acima.
-- O tempo de NPU domina o prefill (72%):
-  - são 4 chamadas por camada × 35, cada uma com sincronização;
-  - o down Q2_K é limitado por cálculo (4,4 GB/s).
-  - Um runlist por bloco e um kernel Q2_K mais enxuto são os próximos
-    ganhos.
-- O decode sem especulação não mudou: continua em ~33 tok/s. A
-  especulação está na seção seguinte.
+- The CPU stages use fp32 with round-to-nearest-even bf16. The fused layer uses
+  the AIE approximations (fast rsqrt, exp table, attention in bfp16). That is
+  why the prompt's KV is not bit-identical to the token-by-token path's; the
+  measured difference is in the tables above.
+- NPU time dominates the prefill (72%):
+  - there are 4 calls per layer × 35, each with its own synchronization;
+  - the Q2_K down projection is compute-bound (4.4 GB/s).
+  - A runlist per chunk and a leaner Q2_K kernel are the next gains.
+- Decode without speculation did not change: it is still ~33 tok/s.
+  Speculation is covered in the next section.
 
-## Decode especulativo por *prompt lookup* (P8.5)
+## Prompt-lookup speculative decoding (P8.5)
 
-### Como funciona
+### How it works
 
-O servidor continua chamando `forward(token)` um token por vez, e tudo
-acontece dentro do engine (`src/compat/p8_overrides.hpp`, `p8::forward`):
+The server still calls `forward(token)` one token at a time. Everything happens
+inside the engine (`src/compat/p8_overrides.hpp`, `p8::forward`):
 
-1. **Proposta, na CPU.** Se os tokens já vistos (prompt e saída) terminam
-   num n-grama de 5 a 8 tokens que já apareceu antes, os tokens que vieram
-   depois dele viram a proposta.
-2. **Verificação, numa passada só.** O token atual e a proposta passam juntos
-   pelo caminho híbrido do prefill. As linhas K/V de todas as posições vão
-   para o cache, e o estado final de cada posição fica guardado.
-3. **Aproveitamento.** Se o servidor escolhe o token proposto, o
-   `forward()` seguinte devolve o estado guardado e só roda a head, sem
-   passar pelas camadas.
-4. **Descarte.** Se ele escolhe outro token, as posições pendentes são
-   descartadas. As linhas do cache que a proposta tinha sobrescrito voltam
-   ao conteúdo anterior, e o decode segue pelas camadas fundidas.
+1. **Draft, on the CPU.** If the tokens seen so far (prompt and output) end
+   with an n-gram of 5 to 8 tokens that appeared before, the tokens that
+   followed it become the draft.
+2. **Verify, in a single pass.** The current token and the draft go through
+   the hybrid prefill path together. The K/V rows of every position go into the
+   cache, and each position's final state is kept.
+3. **Accept.** If the server picks the drafted token, the next `forward()`
+   returns the kept state and runs only the head, skipping the layers.
+4. **Drop.** If it picks another token, the pending positions are dropped. The
+   cache rows the draft overwrote get their previous contents back, and decode
+   continues through the fused layers.
 
-A saída é sempre a escolha do servidor (greedy sobre os logits). A
-especulação só decide quais logits já estão prontos.
+The output is always the server's choice (greedy over the logits). Speculation
+only decides which logits are already computed.
 
-### Portão e custo
+### Gate and cost
 
-- **Uma verificação custa caro.** Com até 8 tokens: ~69 ms, dos quais NPU
-  49 e CPU 19. Com 16 tokens: ~111 ms. Um passo de decode custa ~23 ms de
-  camadas.
-- **O portão:**
-  - **n-grama:** no mínimo 5 tokens; depois de uma verificação que não
-    compensou (menos de 3 aceitos), só 8;
-  - **espera:** cresce depois de cada verificação ruim (8, 16, 32… tokens);
-  - **tamanho da proposta:** até 7 tokens, ou até 15 logo depois de uma
-    verificação aceita inteira (texto sendo copiado).
-- **Ajustes:**
-  - variáveis `FLM_P8_SPEC_NGRAM`, `FLM_P8_SPEC_MIN_DRAFT`,
-    `FLM_P8_SPEC_MAX_DRAFT` e `FLM_P8_SPEC_COOLDOWN`;
-  - `FLM_P8_SPEC=0` (ou `--no-spec`) desliga a especulação.
-- **Verificar até 8 tokens custa metade das 16 posições.**
-  - O `PrefillProj` ganhou um parâmetro de execução (`groups`): quantos
-    grupos de 4 tokens cada core calcula.
-  - Os grupos agora alternam entre os dois cores de cada banda.
-  - Com até 8 tokens, cada core faz 1 grupo:
+- **A verify is expensive.** With up to 8 tokens: ~69 ms, of which NPU 49 and
+  CPU 19. With 16 tokens: ~111 ms. One decode step costs ~23 ms of layers.
+- **The gate:**
+  - **n-gram:** at least 5 tokens; after a verify that did not pay off (fewer
+    than 3 accepted), only 8;
+  - **cooldown:** grows after each bad verify (8, 16, 32… tokens);
+  - **draft size:** up to 7 tokens, or up to 15 right after a verify that was
+    accepted in full (text being copied).
+- **Tuning:**
+  - the variables `FLM_P8_SPEC_NGRAM`, `FLM_P8_SPEC_MIN_DRAFT`,
+    `FLM_P8_SPEC_MAX_DRAFT` and `FLM_P8_SPEC_COOLDOWN`;
+  - `FLM_P8_SPEC=0` (or `--no-spec`) turns speculation off.
+- **Verifying up to 8 tokens costs half of 16 positions.**
+  - `PrefillProj` gained a runtime parameter (`groups`): how many groups of 4
+    tokens each core computes.
+  - The groups now alternate between the two cores of each band.
+  - With up to 8 tokens, each core does 1 group:
 
-| Projeção | 16 posições | Só os 8 primeiros tokens |
+| Projection | 16 positions | First 8 tokens only |
 |---|---|---|
-| up_gate | 1.039 µs | 545 µs |
+| up_gate | 1,039 µs | 545 µs |
 | down | 950 µs | 488 µs |
 
-  - O programa dos cores é o mesmo, e há uma sequência a mais por shape
+  - The core program is the same; there is one extra sequence per shape
     (`p8_*_half.bin`).
-  - O resultado continua idêntico bit a bit ao kernel de decode nos 6 casos
+  - The result is still bit-identical to the decode kernel in all 6 cases
     (`artifacts/p8/prefill-check/run-20261206T191422.983602Z`).
-- **CPU sobreposta à NPU.**
-  - Enquanto a NPU calcula q, a CPU calcula K/V.
-  - Enquanto ela calcula o, a CPU calcula o `pli_down`.
-  - O prefill subiu para **141–143 tok/s**, com logprobs idênticos aos de
-    antes (diferença 0,0).
+- **CPU overlapped with the NPU.**
+  - While the NPU computes q, the CPU computes K/V.
+  - While it computes o, the CPU computes `pli_down`.
+  - Prefill went up to **141–143 tok/s**, with logprobs identical to before
+    (difference 0.0).
 
-### Medido (128 tokens no máximo, 2 requisições medidas por braço, alternando com e sem especulação)
+### Measured (at most 128 tokens, 2 measured requests per arm, alternating with and without speculation)
 
-| Prompt | Com especulação | Sem especulação | Aceitos / propostos |
+| Prompt | With speculation | Without speculation | Accepted / drafted |
 |---|---|---|---|
-| Copiar uma função | **53,8 tok/s** | 32,5 tok/s | 165 / 201 |
-| Pôr type hints numa função | **39,3 tok/s** | 32,0 tok/s | 258 / 300 |
-| Texto novo ("por que o céu é azul") | 31,4 tok/s | 31,6 tok/s | 15 / 56 |
+| Copy a function | **53.8 tok/s** | 32.5 tok/s | 165 / 201 |
+| Add type hints to a function | **39.3 tok/s** | 32.0 tok/s | 258 / 300 |
+| New text ("why is the sky blue") | 31.4 tok/s | 31.6 tok/s | 15 / 56 |
 
-- O llama.cpp CPU faz ~26 tok/s de decode.
-- Em texto que reaproveita o prompt, a NPU chega a **~2x o llama.cpp**. Em
-  texto novo a especulação quase não dispara, e o resultado fica igual ao
-  da execução sem ela.
-- Na cópia, os tokens são idênticos com e sem especulação.
-- Na edição e no texto novo, alguns tokens mudam. Os logits verificados vêm
-  do caminho híbrido, que tem outra aritmética nos estágios da CPU, e isso
-  troca tokens onde a margem é pequena.
+- llama.cpp on the CPU decodes at ~26 tok/s.
+- On text that reuses the prompt, the NPU reaches **~2x llama.cpp**. On new
+  text speculation rarely fires, and the result matches the run without it.
+- When copying, the tokens are identical with and without speculation.
+- When editing and on new text, a few tokens change. The verified logits come
+  from the hybrid path, whose CPU stages use different arithmetic, and that
+  flips tokens where the margin is small.
 
-**Precisão contra o llama.cpp** (teacher forcing, mesmo GGUF, 3 trials por
-braço; `artifacts/p4/reference/run-20261206T194031.582038Z`):
+**Precision against llama.cpp** (teacher forcing, same GGUF, 3 trials per arm;
+`artifacts/p4/reference/run-20261206T194031.582038Z`):
 
-| Prompt | Concordância de argmax, sem / com | Mediana \|Δ logprob\| sem / com |
+| Prompt | Argmax agreement, without / with | Median \|Δ logprob\|, without / with |
 |---|---|---|
-| Cópia | 100% / 100% | 0,001–0,002 / 0,001–0,002 |
-| Edição | 97,8% / 99,0% | 0,001–0,007 / 0,004–0,005 |
-| Texto novo | 94,5% / 93,1% | 0,026–0,062 / 0,042–0,068 |
+| Copy | 100% / 100% | 0.001–0.002 / 0.001–0.002 |
+| Edit | 97.8% / 99.0% | 0.001–0.007 / 0.004–0.005 |
+| New text | 94.5% / 93.1% | 0.026–0.062 / 0.042–0.068 |
 
-- Nenhum token ficou fora do top-10 da referência.
-- A especulação **não perde precisão**: as diferenças ficam dentro da
-  variação entre prompts.
+- No token fell outside the reference's top 10.
+- Speculation **loses no precision**: the differences are within the variation
+  between prompts.
 
-**Evidências** em `artifacts/p8/engine/`:
+**Evidence** in `artifacts/p8/engine/`:
 
-| Prompt | Com especulação | Sem especulação |
+| Prompt | With speculation | Without speculation |
 |---|---|---|
-| Cópia | `run-20261206T192519.686126Z` | `run-20261206T192606.907135Z` |
-| Edição | `run-20261206T192656.032092Z` | `run-20261206T192755.012242Z` |
-| Texto novo | `run-20261206T192848.865752Z` | `run-20261206T192938.986553Z` |
+| Copy | `run-20261206T192519.686126Z` | `run-20261206T192606.907135Z` |
+| Edit | `run-20261206T192656.032092Z` | `run-20261206T192755.012242Z` |
+| New text | `run-20261206T192848.865752Z` | `run-20261206T192938.986553Z` |
 
-A versão final reproduz os mesmos tokens: `run-20261206T194921.076771Z` e
+The final version reproduces the same tokens: `run-20261206T194921.076771Z` and
 `run-20261206T195004.746273Z`.
 
-**Nota sobre as comparações.** O coletor põe `Trial NNNN` no prompt de
-sistema de cada requisição. Por isso cada requisição tem um prompt
-diferente, e as saídas variam entre requisições de um mesmo run. Comparações
-só valem para o mesmo índice de trial.
+**A note on comparisons.** The collector puts `Trial NNNN` in each request's
+system prompt. Each request therefore has a different prompt, and outputs vary
+between requests within one run. Comparisons are only valid at the same trial
+index.
 
-### Limites
+### Limits
 
-- **O ganho depende do texto.** Ele vem de copiar ou reaproveitar trechos
-  do prompt ou da própria saída. Em texto novo, a especulação fica perto
-  de neutra.
-- **A verificação ainda custa ~3 passos de decode.** O que pesa:
-  - as 140 chamadas à NPU por bloco (~19 ms só de despacho);
-  - os estágios de CPU entre elas.
-  Uma camada de decode M>1 fundida, com tudo na NPU, baratearia isso. É o
-  maior trabalho que falta.
-- **A head (~8 ms na CPU) roda para cada token,** inclusive os aceitos. Com
-  a cópia a 53 tok/s ela já é ~40% do tempo.
+- **The gain depends on the text.** It comes from copying or reusing passages
+  of the prompt or of the output itself. On new text, speculation is close to
+  neutral.
+- **A verify still costs ~3 decode steps.** The weight comes from:
+  - the 140 NPU calls per chunk (~19 ms of dispatch alone);
+  - the CPU stages between them.
+  A fused M>1 decode layer, with everything on the NPU, would make this
+  cheaper. It is the largest remaining piece of work.
+- **The head (~8 ms on the CPU) runs for every token,** accepted ones
+  included. When copying at 53 tok/s it is already ~40% of the time.

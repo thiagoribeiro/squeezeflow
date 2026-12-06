@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P8.0: measurements that decide the P8 plan (docs/P8-PLANO.md).
+"""P8.0: measurements that decide the P8 plan (docs/P8-PLAN.md).
 
 energy       SoC power (amdgpu hwmon "PPT", readable without root) sampled at 20 Hz
              during a P7.1 generation (NPU layers + CPU head) and a llama.cpp CPU
