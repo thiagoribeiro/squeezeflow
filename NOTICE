@@ -1,0 +1,32 @@
+squeezeflow
+Copyright (c) 2026 squeezeflow contributors. MIT License (see LICENSE).
+
+This repository contains source only. It does not include, and its builds do
+not redistribute, FastFlowLM NPU binaries (.xclbin files, prebuilt engine
+libraries), model weights or SDK copies; those are installed or fetched
+locally (fastflow-sdk 0.1.0 from PyPI, pinned sources in toolchain-lock.json).
+
+Third-party material:
+
+- AMD FastFlow SDK / IRON (Copyright (C) 2026 Advanced Micro Devices, Inc.):
+  * src/flm_iq2/decode_bf16_proj_helper.cc is an AMD file, unchanged license
+    header: Apache-2.0 WITH LLVM-exception.
+  * src/flm_iq2/decode_proj_main.cc is derived from the SDK kernel
+    aie_kernels/flm_gemma4/decode_proj_main.cc (Apache-2.0 WITH
+    LLVM-exception): same symbols and arguments, IQ2P blocks in place of Q4NX.
+  * src/compat/*_overrides.hpp and src/iq2/full_engine.py, src/flm_iq2/engine*.py
+    patch the SDK's Gemma 4 engine sources (MIT) at build time; the patched
+    copies are generated locally and are not part of this repository. The
+    override headers may contain short excerpts of those MIT sources.
+  The FastFlowLM NPU binaries are under AMD's "FastFlowLM NPU Binary License"
+  (redistribution of unmodified binaries only); none are included here.
+
+- GGML / llama.cpp (MIT, Copyright (c) 2023-2024 The ggml authors):
+  * src/compat/p6_iq2_grid.hpp holds the IQ2_XXS grid and sign tables
+    generated from GGML.
+  * src/iq2/*oracle*.py, gguf_reference.py and kernel_source.py build host
+    references from pinned GGML sources at run time and copy GGML's LICENSE
+    next to the generated code.
+
+Apache-2.0 WITH LLVM-exception: https://llvm.org/LICENSE.txt
+MIT (GGML): https://github.com/ggml-org/llama.cpp/blob/master/LICENSE

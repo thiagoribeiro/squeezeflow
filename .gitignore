@@ -1,0 +1,6 @@
+# Local builds, models, caches and evidence (~19 GB): never in the repository.
+artifacts/
+upstream/
+.venv/
+__pycache__/
+*.pyc
