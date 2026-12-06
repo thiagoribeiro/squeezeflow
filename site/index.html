@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>squeezeflow — 2-bit GGUF on the AMD XDNA2 NPU</title>
-<meta name="description" content="Run 2-bit GGUF models on AMD XDNA2 NPUs: compressed weights, lossless decode, faster than llama.cpp on the CPU.">
+<title>squeezeflow — run a local LLM on your Ryzen AI laptop's NPU</title>
+<meta name="description" content="Your AMD Ryzen AI laptop has an NPU that mostly sits idle. squeezeflow runs a local LLM on it: about 2x faster than llama.cpp on the CPU when the answer reuses your prompt, half the energy per token, and 1.8 GiB of RAM.">
 <style>
   :root {
     color-scheme: light;
@@ -17,6 +17,9 @@
     --series-npu: #257de0;
     --series-cpu: #f47230;
     --grid: #e6e6e6;
+    --term-bg: #121418;
+    --term-text: #e8e8e8;
+    --term-dim: #8a8f98;
     --code-bg: #f0f0ed;
   }
   @media (prefers-color-scheme: dark) {
@@ -31,30 +34,71 @@
       --series-npu: #338ced;
       --series-cpu: #e76624;
       --grid: #2c2c2c;
+      --term-bg: #0d0e11;
       --code-bg: #262626;
     }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--surface); color: var(--text);
-         font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
-  header.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .brand { font-weight: 700; letter-spacing: -0.01em; }
-  h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.15; letter-spacing: -0.02em; margin: 40px 0 12px; }
-  h2 { font-size: 22px; margin: 48px 0 12px; letter-spacing: -0.01em; }
-  h3 { font-size: 17px; margin: 0 0 4px; }
-  p.lead { font-size: 18px; color: var(--text-2); margin: 0 0 20px; }
-  a { color: var(--accent); }
-  .cta a { display: inline-block; padding: 8px 16px; border-radius: 8px; text-decoration: none;
-           background: var(--text); color: var(--surface); font-weight: 600; margin-right: 8px; }
-  .cta a.secondary { background: none; color: var(--text); border: 1px solid var(--border); }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 32px; }
-  .tile { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-  .tile .num { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-  .tile .lbl { font-size: 14px; color: var(--text-2); }
+         font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 20px 64px; }
+  nav { display: flex; justify-content: space-between; align-items: center; }
+  .brand { font-weight: 800; letter-spacing: -0.02em; font-size: 18px; }
+  nav a { color: var(--text-2); text-decoration: none; font-size: 15px; margin-left: 18px; }
+  nav a:hover { color: var(--text); }
+  @media (max-width: 560px) { nav a:not(:last-child) { display: none; } }
+
+  .hero { padding: 56px 0 16px; }
+  .eyebrow { font-size: 14px; font-weight: 600; color: var(--accent); margin: 0 0 12px; }
+  h1 { font-size: clamp(34px, 6vw, 58px); line-height: 1.05; letter-spacing: -0.035em; margin: 0 0 20px; max-width: 16ch; }
+  .lead { font-size: clamp(18px, 2.2vw, 21px); color: var(--text-2); margin: 0 0 28px; max-width: 46ch; }
+  .lead b { color: var(--text); font-weight: 600; }
+  .cta { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn { display: inline-block; padding: 11px 20px; border-radius: 10px; text-decoration: none;
+         font-weight: 600; font-size: 16px; border: 1px solid var(--text); }
+  .btn.primary { background: var(--text); color: var(--surface); }
+  .btn.ghost { color: var(--text); border-color: var(--border); }
+  .btn:hover { opacity: .88; }
+
+  /* Race demo */
+  .race { margin-top: 48px; }
+  .race-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .race-head p { margin: 0; color: var(--text-2); font-size: 15px; }
+  .replay { background: none; border: 1px solid var(--border); color: var(--text); border-radius: 8px;
+            padding: 5px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+  .prompt { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+            padding: 10px 14px; margin: 12px 0; font-size: 15px; color: var(--text-2); }
+  .prompt b { color: var(--text); font-weight: 600; }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .panes { grid-template-columns: 1fr; } }
+  .pane { background: var(--term-bg); color: var(--term-text); border-radius: 12px; overflow: hidden;
+          display: flex; flex-direction: column; min-height: 400px; }
+  .pane-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px;
+              border-bottom: 1px solid #ffffff14; font-size: 14px; }
+  .pane-bar .who { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .pane-bar .who::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--c); }
+  .pane-bar .clock { font-variant-numeric: tabular-nums; color: var(--term-dim); }
+  .pane pre { margin: 0; padding: 12px 14px; font: 13.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+              white-space: pre-wrap; flex: 1; }
+  .pane .status { padding: 8px 14px 12px; font-size: 13px; color: var(--term-dim); font-variant-numeric: tabular-nums; min-height: 34px; }
+  .pane .status b { color: var(--term-text); }
+  .cursor { display: inline-block; width: 7px; height: 1.1em; background: var(--term-dim); vertical-align: -2px; }
+  .note { font-size: 13px; color: var(--text-2); margin-top: 10px; }
+
+  h2 { font-size: clamp(26px, 3.4vw, 34px); letter-spacing: -0.025em; line-height: 1.15; margin: 88px 0 12px; }
+  .sub { color: var(--text-2); margin: 0 0 28px; max-width: 60ch; }
+
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .cards { grid-template-columns: 1fr; } }
+  .card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+  .card .big { font-size: 40px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .card .big small { font-size: 18px; font-weight: 600; color: var(--text-2); letter-spacing: 0; }
+  .card h3 { margin: 6px 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--text-2); font-size: 15px; }
+
   .chart-wrap { position: relative; margin-top: 8px; }
   .chart-wrap svg { display: block; width: 100%; height: auto; overflow: visible; }
-  .legend { display: flex; gap: 18px; font-size: 14px; color: var(--text-2); margin: 4px 0 8px; }
+  .legend { display: flex; gap: 18px; font-size: 14px; color: var(--text-2); margin: 4px 0 8px; flex-wrap: wrap; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px;
                          margin-right: 6px; vertical-align: -1px; background: var(--c); }
   svg text { fill: var(--text-2); font-size: 13px; }
@@ -67,108 +111,244 @@
   th { color: var(--text-2); font-weight: 600; font-size: 14px; }
   details { margin-top: 10px; }
   summary { cursor: pointer; color: var(--text-2); font-size: 14px; }
-  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
-  @media (max-width: 400px) { .steps { grid-template-columns: 1fr; } }
-  .step { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-  .step p { margin: 4px 0 0; color: var(--text-2); font-size: 15px; }
-  .step .n { font-size: 13px; color: var(--accent); font-weight: 700; }
-  ul.limits li { margin-bottom: 6px; }
+
+  .check { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .check { grid-template-columns: 1fr; } }
+  .check ul { margin: 0; padding-left: 20px; }
+  .check li { margin-bottom: 8px; }
+  .yes { border-left: 3px solid var(--series-npu); }
+  .no { border-left: 3px solid var(--border); }
+
+  .steps { counter-reset: s; display: grid; gap: 12px; }
+  .step { display: grid; grid-template-columns: 36px 1fr; gap: 12px; align-items: start; }
+  .step::before { counter-increment: s; content: counter(s); width: 32px; height: 32px; border-radius: 50%;
+                  background: var(--surface-2); border: 1px solid var(--border); display: grid; place-items: center;
+                  font-weight: 700; font-size: 15px; }
+  .step h3 { margin: 3px 0 2px; font-size: 18px; }
+  .step p { margin: 0; color: var(--text-2); font-size: 16px; }
+
   code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; font-size: 14px; }
-  pre { background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 14px; }
-  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
+  pre.cmd { background: var(--term-bg); color: var(--term-text); padding: 14px 16px; border-radius: 10px;
+            overflow-x: auto; font: 14px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  pre.cmd .c { color: var(--term-dim); }
+  .callout { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-top: 16px; }
+  .callout b { color: var(--text); }
+  footer { margin-top: 80px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
 </style>
 </head>
 <body>
 <main>
-  <header class="top">
+  <nav>
     <span class="brand">squeezeflow</span>
-  </header>
+    <span><a href="#why">Why</a><a href="#hardware">Will it run?</a><a href="#try">Try it</a><a href="https://github.com/thiagoribeiro/squeezeflow">GitHub</a></span>
+  </nav>
 
-  <h1>
-    2-bit GGUF models on the AMD XDNA2 NPU
-  </h1>
-  <p class="lead">
-    Weights stay compressed in RAM and are decoded on the NPU with no loss: the GGUF blocks are transcoded bit for bit. Prompt processing is faster than llama.cpp on the CPU, and so is generation. Every step was checked against llama.cpp on the same file.
-  </p>
-  <p class="cta">
-    <a href="https://github.com/thiagoribeiro/squeezeflow">GitHub</a>
-    <a class="secondary" href="https://github.com/thiagoribeiro/squeezeflow/blob/main/docs/P8-results.md">
-      Detailed results</a>
-  </p>
+  <section class="hero">
+    <p class="eyebrow">For AMD Ryzen AI laptops · Linux · open source</p>
+    <h1>Your laptop has an AI chip. It's sitting idle.</h1>
+    <p class="lead">
+      Ryzen AI laptops ship with an <b>NPU</b>, a processor built for neural networks, and almost nothing uses it.
+      squeezeflow runs a local chat model on it: <b>faster than llama.cpp on the CPU, using about half the energy</b>,
+      with the model squeezed into <b>1.8 GiB of RAM</b>.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="#try">How to try it</a>
+      <a class="btn ghost" href="https://github.com/thiagoribeiro/squeezeflow">Source on GitHub</a>
+    </div>
+  </section>
 
-  <div class="tiles">
-    <div class="tile"><div class="num">141 tok/s</div>
-      <div class="lbl">prompt processing (llama.cpp CPU: 80–93)</div></div>
-    <div class="tile"><div class="num">54 tok/s</div>
-      <div class="lbl">generation while reusing the prompt (llama.cpp: ~26)</div></div>
-    <div class="tile"><div class="num">1.8 GiB</div>
-      <div class="lbl">peak server memory (stock FastFlowLM Q4NX: 5.8)</div></div>
-  </div>
+  <section class="race" aria-label="Speed comparison replay">
+    <div class="race-head">
+      <p>Same model, same laptop, same prompt. Replayed at measured speed.</p>
+      <button class="replay" id="replay" type="button">↻ Replay</button>
+    </div>
+    <div class="prompt"><b>Prompt:</b> "Rewrite this Python function exactly as it is, only renaming the variable total to acc. Output only code." (followed by an 11-line function)</div>
+    <div class="panes">
+      <div class="pane" style="--c:var(--series-npu)">
+        <div class="pane-bar"><span class="who">squeezeflow · NPU</span><span class="clock" id="clk-npu">0.0 s</span></div>
+        <pre id="out-npu"></pre>
+        <div class="status" id="st-npu"></div>
+      </div>
+      <div class="pane" style="--c:var(--series-cpu)">
+        <div class="pane-bar"><span class="who">llama.cpp · CPU</span><span class="clock" id="clk-cpu">0.0 s</span></div>
+        <pre id="out-cpu"></pre>
+        <div class="status" id="st-cpu"></div>
+      </div>
+    </div>
+    <p class="note">
+      The text is the model's real output from a measured run. The left pane replays it at that run's speed: 0.82 s to read the prompt, then 53.8 tokens/s.
+      The right pane replays the same text at llama.cpp's measured speed on this machine (about 86 tokens/s to read the prompt, 26 tokens/s to write).
+      And yes, the model forgot to rename <code>total</code>: it is a small 2-bit model. The engine reproduces the model; it doesn't make it smarter.
+    </p>
+  </section>
 
-  <h2>Speed against llama.cpp</h2>
-  <p style="color:var(--text-2);margin:0;font-size:15px">
-    Gemma-4 E2B IQ2_XXS, same GGUF, same laptop (Ryzen AI 5 330, 16 GiB), greedy decoding. Tokens per second; higher is better.
-  </p>
-  <div class="legend">
-    <span style="--c:var(--series-npu)">squeezeflow (NPU + CPU)</span>
-    <span style="--c:var(--series-cpu)">llama.cpp (CPU)</span>
-  </div>
-  <div class="chart-wrap" id="chart"><div class="tip" id="tip"></div></div>
-  <details>
-    <summary>Show as a table</summary>
-    <table id="table"></table>
-  </details>
+  <section id="why">
+    <h2>Why run it on the NPU?</h2>
+    <p class="sub">Measured on a Ryzen AI 5 330 laptop with 16 GiB of RAM, on the same model file used by both engines.</p>
+    <div class="cards">
+      <div class="card">
+        <div class="big">~2×</div>
+        <h3>Faster when the answer reuses your text</h3>
+        <p>54 tokens/s while editing or copying code, against ~26 for llama.cpp. It reads prompts at 141 tokens/s (llama.cpp: 80–93). On brand-new text it writes at 32 tokens/s.</p>
+      </div>
+      <div class="card">
+        <div class="big">½ <small>the energy</small></div>
+        <h3>Cooler, quieter, longer battery</h3>
+        <p>0.78 joules per generated token, against 1.51 for llama.cpp. The whole chip drew 24 W instead of 35 W.</p>
+      </div>
+      <div class="card">
+        <div class="big">1.8 <small>GiB</small></div>
+        <h3>Leaves your RAM for everything else</h3>
+        <p>The model stays compressed at 2 bits per weight and is unpacked on the NPU as it runs. The stock NPU runtime needs 5.8 GiB for its version of this model.</p>
+      </div>
+      <div class="card">
+        <div class="big">0 <small>bits changed</small></div>
+        <h3>Same model, not a worse copy</h3>
+        <p>Weights are repacked losslessly, and every step was checked against llama.cpp on the same file. It picks the same next word as llama.cpp 89–100% of the time, and differs only where the two top choices were nearly tied.</p>
+      </div>
+    </div>
 
-  <h2>Precision</h2>
-  <p>
-    llama.cpp is teacher-forced on the NPU's own output: at every position it sees the same prefix and we compare its choice with the NPU's. The NPU picks llama.cpp's top token at <b>89–100%</b> of positions, depending on the prompt. Every disagreement falls where llama.cpp's own margin is small, and no NPU token ever left its top 10. An optimization was kept only if this agreement stayed the same. We rejected AMD's own prefill GEMM because it rounds to bfp16.
-  </p>
+    <h2 style="font-size:22px;margin-top:56px">Tokens per second</h2>
+    <div class="legend">
+      <span style="--c:var(--series-npu)">squeezeflow (NPU)</span>
+      <span style="--c:var(--series-cpu)">llama.cpp (CPU)</span>
+    </div>
+    <div class="chart-wrap" id="chart"><div class="tip" id="tip"></div></div>
+    <details>
+      <summary>Show as a table</summary>
+      <table id="table"></table>
+    </details>
+  </section>
 
-  <h2>How it works</h2>
-  <div class="steps">
-    <div class="step"><div class="n">1</div>
-      <h3>Lossless transcoding</h3>
-      <p>GGUF blocks (IQ2_XXS, Q2_K, Q4_K) are rewritten as bit planes that the AIE cores decode with a few vector selects. Every weight comes out identical.</p></div>
-    <div class="step"><div class="n">2</div>
-      <h3>FastFlowLM's fused layer</h3>
-      <p>A kernel overlay makes AMD's fused decode layer read the transcoded blocks. That is one NPU dispatch per layer, and all 35 layers go in one runlist.</p></div>
-    <div class="step"><div class="n">3</div>
-      <h3>Hybrid prompt path</h3>
-      <p>The NPU decodes each weight block once for 16 tokens, bit-identical per token to the decode kernel. Meanwhile the CPU runs norms, RoPE, K/V and exact attention in fp32.</p></div>
-    <div class="step"><div class="n">4</div>
-      <h3>Prompt-lookup speculation</h3>
-      <p>When the answer repeats text from the prompt or from itself, up to 16 drafted tokens are verified in one pass. A gate turns it off when it doesn't pay.</p></div>
-  </div>
+  <section id="hardware">
+    <h2>Will it run on my machine?</h2>
+    <p class="sub">Today squeezeflow is an early, working experiment with one model. Be honest with yourself about this list.</p>
+    <div class="check">
+      <div class="card yes">
+        <h3>You need</h3>
+        <ul>
+          <li>An AMD Ryzen AI laptop with an XDNA2 NPU (Ryzen AI 300 series). So far tested only on a Ryzen AI 5 330.</li>
+          <li>Linux with the <code>amdxdna</code> driver, so that <code>/dev/accel/accel0</code> exists.</li>
+                  </ul>
+      </div>
+      <div class="card no">
+        <h3>Not yet</h3>
+        <ul>
+          <li>Windows or macOS, Intel or NVIDIA NPUs/GPUs.</li>
+          <li>Models other than Gemma-4 E2B (2-bit GGUF).</li>
+          <li>Images or audio: text only.</li>
+          <li>A one-command installer. It's the next thing on the list.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="callout">
+      <b>What to expect from the model.</b> Gemma-4 E2B at 2 bits is small. It handles short code edits, rewrites and quick questions, and it repeats itself on long answers. This project is about making the NPU fast and exact; bigger models are the next step.
+    </div>
+  </section>
 
-  <h2>Limits</h2>
-  <ul class="limits">
-    <li>One model (Gemma-4 E2B) on one NPU generation (XDNA2, tested on "Krackan"). The fused layer is specific to this architecture.</li>
-    <li>A 2-bit E2B model makes mistakes and repeats itself, and llama.cpp does the same on the same file. This project is about the engine, not the model.</li>
-    <li>The 54 tok/s figure needs text that reuses the prompt. On brand-new text generation runs at ~32 tok/s.</li>
-    <li>It is an experiment, not a product. There is no one-command install yet, and it handles text only.</li>
-  </ul>
+  <section>
+    <h2>How it works, in four steps</h2>
+    <p class="sub">The technical details, with every number and its evidence, are in the <a href="https://github.com/thiagoribeiro/squeezeflow/tree/main/docs">docs</a>.</p>
+    <div class="steps">
+      <div class="step"><div><h3>Repack the model, losslessly</h3>
+        <p>The GGUF file's 2-bit blocks are rewritten into a layout the NPU can unpack in a few instructions. Every weight comes out bit-for-bit identical.</p></div></div>
+      <div class="step"><div><h3>One NPU call per layer</h3>
+        <p>AMD's fused layer from FastFlowLM does the work, with our kernel reading the compressed blocks. All 35 layers of a token go to the NPU in one batch.</p></div></div>
+      <div class="step"><div><h3>NPU and CPU share the prompt</h3>
+        <p>Prompts go through 16 tokens at a time: the NPU does the heavy matrix math while the CPU does attention exactly, in full precision.</p></div></div>
+      <div class="step"><div><h3>Guess ahead when the text repeats</h3>
+        <p>When the answer copies from your prompt, the engine drafts the next words and checks up to 16 of them in one pass. When guessing doesn't pay, it switches itself off.</p></div></div>
+    </div>
+  </section>
+
+  <section id="try">
+    <h2>Try it</h2>
+    <p class="sub">
+      squeezeflow builds from source on top of AMD's FastFlow SDK, which installs into a local Python environment. It doesn't touch your system packages.
+      The engine runs inside FastFlowLM's server, which speaks the OpenAI chat API on localhost.
+    </p>
+<pre class="cmd"><span class="c"># 1. Get the code</span>
+git clone https://github.com/thiagoribeiro/squeezeflow
+cd squeezeflow
+
+<span class="c"># 2. Install the AMD FastFlow SDK into .venv</span>
+bash scripts/bootstrap-sdk.sh
+
+<span class="c"># 3. Download the model and build the engine: follow "Requirements and reproduction" in the README</span>
+
+<span class="c"># 4. Ask it something</span>
+bash scripts/start-p8.sh --prompt "Write a Python function that reverses a list."</pre>
+    <div class="callout">
+      <b>Heads-up:</b> step 3 is still a chain of build scripts, not one command. If you have the hardware and want to help, or just want to know when an installer lands,
+      <a href="https://github.com/thiagoribeiro/squeezeflow">star or watch the repo</a> and open an issue with your laptop model.
+    </div>
+  </section>
 
   <footer>
-    MIT licensed. Independent project, not affiliated with AMD or FastFlowLM. It builds on the AMD FastFlow SDK / IRON and on GGML (see NOTICE). FastFlowLM NPU binaries are not redistributed.
+    MIT licensed. Independent project, not affiliated with AMD or FastFlowLM. Builds on the AMD FastFlow SDK / IRON and on GGML (see NOTICE). FastFlowLM's NPU binaries are not redistributed.
+    Model: <a href="https://huggingface.co/san27079/Gemma-4-E2B-it-GGUF">Gemma-4-E2B-it IQ2_XXS GGUF</a>.
   </footer>
 </main>
 
 <script>
 (() => {
+  // ---- Race replay -------------------------------------------------------
+  // Tokens are the model's real output from artifacts/p8/engine/run-20261206T192519.686126Z (request 2).
+  const TOKENS = ["```","python","\n","def"," summarize","(","values","):","\n","    ","total"," ="," ","0","\n","    ","count"," ="," ","0","\n","    ","for"," value"," in"," values",":","\n","        ","if"," value"," is"," None",":","\n","            ","continue","\n","        ","total"," +="," value","\n","        ","count"," +="," ","1","\n","    ","if"," count"," =="," ","0",":","\n","        ","return"," ","0","\n","    ","return"," total"," /"," count","\n","```"];
+  const PROMPT_TOKENS = 114;
+  const lanes = [
+    { id: 'npu', ttft: 0.817, tps: 53.8, readLabel: 'reading prompt…' },
+    { id: 'cpu', ttft: PROMPT_TOKENS / 86, tps: 26, readLabel: 'reading prompt…' },
+  ];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let raf = 0, t0 = 0;
+  const $ = id => document.getElementById(id);
+
+  function render(now) {
+    const t = (now - t0) / 1000;
+    let running = false;
+    for (const l of lanes) {
+      const total = l.ttft + TOKENS.length / l.tps;
+      const done = t >= total;
+      const n = t < l.ttft ? 0 : Math.min(TOKENS.length, Math.floor((t - l.ttft) * l.tps));
+      $('out-' + l.id).innerHTML = '';
+      $('out-' + l.id).append(TOKENS.slice(0, n).join(''));
+      if (!done) { const c = document.createElement('span'); c.className = 'cursor'; $('out-' + l.id).append(c); }
+      $('clk-' + l.id).textContent = (done ? total : t).toFixed(1) + ' s';
+      $('st-' + l.id).innerHTML = done
+        ? `<b>Done in ${total.toFixed(1)} s</b> · ${l.tps} tokens/s`
+        : (t < l.ttft ? l.readLabel : `writing · ${n} tokens`);
+      running ||= !done;
+    }
+    if (running) raf = requestAnimationFrame(render);
+  }
+  function start() {
+    cancelAnimationFrame(raf);
+    t0 = performance.now();
+    if (reduce) { t0 -= 1e6; render(performance.now()); return; }
+    raf = requestAnimationFrame(render);
+  }
+  $('replay').addEventListener('click', start);
+  const race = document.querySelector('.race');
+  let started = false;
+  new IntersectionObserver(es => {
+    if (!started && es.some(e => e.isIntersecting)) { started = true; start(); }
+  }, { threshold: 0.4 }).observe(race);
+
+  // ---- Bar chart ---------------------------------------------------------
   // Measured values (docs/P8-results.md). llama.cpp prefill is a measured range.
   const rows = [
-    { name: 'Prompt processing', npu: 141, cpu: 86.5, cpuLabel: '80–93' },
-    { name: 'Generation, new text', npu: 32, npuLabel: '31–33', cpu: 26, cpuLabel: '~26' },
-    { name: 'Generation, editing code', npu: 39.3, cpu: 26, cpuLabel: '~26' },
-    { name: 'Generation, copying code', npu: 53.8, cpu: 26, cpuLabel: '~26' },
+    { name: 'Reading the prompt', npu: 141, cpu: 86.5, cpuLabel: '80–93' },
+    { name: 'Writing new text', npu: 32, npuLabel: '31–33', cpu: 26, cpuLabel: '~26' },
+    { name: 'Editing code from the prompt', npu: 39.3, cpu: 26, cpuLabel: '~26' },
+    { name: 'Copying code from the prompt', npu: 53.8, cpu: 26, cpuLabel: '~26' },
   ];
   const series = [
-    { key: 'npu', name: 'squeezeflow (NPU + CPU)', color: 'var(--series-npu)' },
+    { key: 'npu', name: 'squeezeflow (NPU)', color: 'var(--series-npu)' },
     { key: 'cpu', name: 'llama.cpp (CPU)', color: 'var(--series-cpu)' },
   ];
   const fmt = (r, s) => r[s.key + 'Label'] || String(r[s.key]);
-
-  const wrap = document.getElementById('chart'), tip = document.getElementById('tip');
+  const wrap = $('chart'), tip = $('tip');
   const NS = 'http://www.w3.org/2000/svg';
   const el = (name, attrs, parent) => {
     const e = document.createElementNS(NS, name);
@@ -176,18 +356,16 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-
   function draw() {
     wrap.querySelector('svg')?.remove();
     const W = wrap.clientWidth || 800, narrow = W < 560;
-    const labelW = narrow ? 0 : 190, padR = narrow ? 48 : 56, bar = 14, gap = 2, groupGap = narrow ? 34 : 18;
+    const labelW = narrow ? 0 : 230, padR = narrow ? 48 : 56, bar = 14, gap = 2, groupGap = narrow ? 34 : 18;
     const groupH = 2 * bar + gap, top = 4;
     const H = top + rows.length * (groupH + groupGap) + 24;
     const max = 150, x0 = labelW, x1 = W - padR;
     const sx = v => x0 + (v / max) * (x1 - x0);
     const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img',
       'aria-label': 'Tokens per second, squeezeflow versus llama.cpp' });
-    // Recessive grid
     for (let v = 0; v <= max; v += 50) {
       el('line', { x1: sx(v), x2: sx(v), y1: top - 2, y2: H - 20, stroke: 'var(--grid)', 'stroke-width': 1 }, svg);
       const t = el('text', { x: sx(v), y: H - 4, 'text-anchor': 'middle' }, svg); t.textContent = v;
@@ -198,37 +376,29 @@
       cat.textContent = r.name;
       series.forEach((s, j) => {
         const y = gy + j * (bar + gap), w = Math.max(1, sx(r[s.key]) - x0);
-        // Bar with a 4px rounded data end, square at the baseline.
         const rr = Math.min(4, w);
         const d = `M${x0},${y} h${w - rr} a${rr},${rr} 0 0 1 ${rr},${rr} v${bar - 2 * rr} a${rr},${rr} 0 0 1 ${-rr},${rr} h${-(w - rr)} z`;
-        const p = el('path', { d, fill: s.color }, svg);
+        el('path', { d, fill: s.color }, svg);
         const v = el('text', { x: x0 + w + 6, y: y + bar - 3, class: 'val' }, svg); v.textContent = fmt(r, s);
-        // Hit target larger than the mark.
         const hit = el('rect', { x: x0, y: y - 1, width: x1 - x0 + padR, height: bar + 2, fill: 'transparent' }, svg);
-        const show = (ev) => {
+        hit.addEventListener('mousemove', ev => {
           tip.textContent = `${r.name} · ${s.name}: ${fmt(r, s)} tok/s`;
           tip.style.opacity = 1;
           const b = wrap.getBoundingClientRect();
-          let left = ev.clientX - b.left + 12;
-          left = Math.min(left, b.width - tip.offsetWidth - 4);
-          tip.style.left = left + 'px'; tip.style.top = (y - 30) + 'px';
-          p.setAttribute('opacity', 1);
-        };
-        hit.addEventListener('mousemove', show);
+          tip.style.left = Math.min(ev.clientX - b.left + 12, b.width - tip.offsetWidth - 4) + 'px';
+          tip.style.top = (y - 30) + 'px';
+        });
         hit.addEventListener('mouseleave', () => { tip.style.opacity = 0; });
       });
     });
     wrap.appendChild(svg);
-
-    const head = ['', 'squeezeflow (NPU + CPU)', 'llama.cpp (CPU)'];
-    document.getElementById('table').innerHTML =
+    const head = ['', 'squeezeflow (NPU)', 'llama.cpp (CPU)'];
+    $('table').innerHTML =
       '<tr>' + head.map(h => `<th>${h}</th>`).join('') + '</tr>' +
       rows.map(r => `<tr><td>${r.name}</td><td>${fmt(r, series[0])} tok/s</td><td>${fmt(r, series[1])} tok/s</td></tr>`).join('');
   }
-
   draw();
-  let t; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(draw, 100); });
-  addEventListener('load', draw);
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 100); });
 })();
 </script>
 </body>
